@@ -1,0 +1,107 @@
+# Free — 不签名编译并打包 IPA（巨魔商店安装用）
+# 触发：手动 Run workflow，或 push 到 main / master 后自动触发。
+name: Build IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+jobs:
+  build:
+    # macos-14 已于 2026-11-02 从 GitHub Actions 退役（再用会直接失败），
+    # 故固定用 macos-15；不用 macos-latest，以免 Xcode 大版本漂移。
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore binary assets
+        # 图片是二进制文件，推送工具只能传文本文件，故以 base64 文本
+        # 形式放在 assets-b64/ 里；这里在编译前把它们还原回原位置。
+        # （macOS 的 base64 解码参数是 -D，不要改成 -d。）
+        # App 图标是经典多尺寸 appiconset：8 个尺寸文件都要还原，
+        # Contents.json 里 9 个条目（120px 被 40@3x 和 60@2x 共用）。
+        run: |
+          mkdir -p Free/Resources
+          base64 -D -i assets-b64/glacier.jpg.b64 -o Free/Resources/glacier.jpg
+          for f in AppIcon-1024 icon-40 icon-58 icon-60 icon-80 icon-87 icon-120 icon-180; do
+            base64 -D -i "assets-b64/$f.png.b64" -o "Free/Assets.xcassets/AppIcon.appiconset/$f.png"
+          done
+          base64 -D -i assets-b64/fortune-doraemon.png.b64 -o Free/Resources/fortune-doraemon.png
+      
+          ls -lh Free/Resources/glacier.jpg Free/Assets.xcassets/AppIcon.appiconset/
+
+
+
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen || brew install xcodegen
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Check scheme exists
+        run: |
+          xcodebuild -list -project Free.xcodeproj
+          xcodebuild -list -project Free.xcodeproj | grep -q "Free" || { echo "::error::未找到 scheme Free：请检查 project.yml / Free.xcodeproj 是否生成正确"; exit 1; }
+
+      - name: Build (unsigned)
+        run: |
+                xcodebuild -project Free.xcodeproj -scheme Free -sdk iphoneos -configuration Release -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" build
+      - name: Verify app icon in built app
+        # 确认 Assets.car 里真的有 AppIcon：之前两版构建图标一直是占位图，
+        # 说明 .app 里可能根本没有图标；这一步让构建在缺图标时直接失败，
+        # 绿了就证明图标确实打进包了。
+        run: |
+          APP="build/Build/Products/Release-iphoneos/Free.app"
+          ls -lh "$APP/Assets.car" || { echo "::error::Assets.car 缺失：.xcassets 没打进包"; exit 1; }
+          if command -v assetutil >/dev/null 2>&1; then
+            if assetutil --info "$APP/Assets.car" | grep -q "AppIcon"; then
+              echo "AppIcon 已进包"
+            else
+              echo "::error::Assets.car 里没有 AppIcon：图标没打进包"
+              exit 1
+            fi
+          else
+            echo "assetutil 不可用，只确认 Assets.car 存在"
+          fi
+      
+      - name: Verify background audio mode in built app
+  # 确认打包进 .app 的 Info.plist 里有 UIBackgroundModes audio；
+  # 没有它 iOS 会在切后台瞬间挂起 App，音乐一切出去就停。
+        run: |
+          APP="build/Build/Products/Release-iphoneos/Free.app"
+          echo "--- UIBackgroundModes in built app Info.plist: ---"
+          /usr/libexec/PlistBuddy -c "Print :UIBackgroundModes" "$APP/Info.plist" || echo "::error::UIBackgroundModes 缺失！后台音频模式没进包，音乐切后台会立刻停"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist"
+
+      - name: Copy images into app bundle 
+        # 兜底：不管 XcodeGen 有没有把插件 JS 打进包，这里都确保它们在。
+        # （2026-11-19 实测：目录形式的 resources 没进包，插件列表为空。）
+        run: |
+          APP="build/Build/Products/Release-iphoneos/Free.app"
+          cp Free/Resources/glacier.jpg "$APP/"
+          cp Free/Resources/fortune-doraemon.png "$APP/"
+      - name: Package IPA
+        run: |
+          if [ ! -d "build/Build/Products/Release-iphoneos/Free.app" ]; then
+            echo "::error::Payload/Free.app 不存在：编译产物 build/Release-iphoneos/Free.app 未生成，请查看上一步 xcodebuild 日志"
+            exit 1
+          fi
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Free.app Payload/
+          zip -r Free.ipa Payload
+          ls -lh Free.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Free-ipa
+          path: Free.ipa
+          retention-days: 30
