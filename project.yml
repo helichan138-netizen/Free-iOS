@@ -1,0 +1,73 @@
+# Free — XcodeGen 工程定义
+# 由 `xcodegen generate` 在仓库根目录生成 Free.xcodeproj。
+# 不含任何签名配置；签名控制在 .github/workflows/build-ipa.yml 的 xcodebuild 参数里。
+# 无第三方依赖（不用 CocoaPods / SPM）。
+name: Free
+
+options:
+  deploymentTarget:
+    iOS: "16.0"
+  # 不用 bundleIdPrefix 拼接，bundle id 在 target 的 PRODUCT_BUNDLE_IDENTIFIER 里写死。
+
+configs:
+  Debug: debug
+  Release: release
+
+settings:
+  base:
+    MARKETING_VERSION: "1.1.7"
+    CURRENT_PROJECT_VERSION: "10"
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    SUPPORTS_MACCATALYST: "NO"
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
+
+targets:
+  Free:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    # sources 显式列出 Swift 目录（不要用 Free 整个目录的 glob，
+    # 否则 Free/Resources 下的 JS/图片会被当成源码重复编进 target）。
+    sources:
+      - Free/FreeApp.swift
+      - Free/App
+      - Free/Home
+      - Free/Web
+      - Free/Food
+      - Free/Video
+      - Free/Learn
+      - Free/News
+      - Free/Recommend
+      - Free/Tools
+      # 资源文件也放 sources 里：XcodeGen 2.47 的 Target 根本没有 resources
+      # 这个键（源码里只读 target.sources，resources 写了也会被静默忽略）——
+      # 这就是之前图标/插件 JS/glacier.jpg 全都没打进包的根因：构建日志里
+      # 只有 words-daily.json 一个 CpResource，它是 Free/Learn 目录枚举顺带
+      # 进来的。非源码文件 XcodeGen 默认按 Resources 处理：.js/.jpg/.json
+      # 走默认 .resources；.xcassets 是 Xcode 文件包装器，会整体当一个
+      # asset catalog 进 Resources，由 Xcode 编成 Assets.car，并自动把
+      # CFBundleIcons 合进 Info.plist。
+      # words-daily.json 不用单列：Free/Learn 目录枚举已经带进来了。
+      - Free/Resources/glacier.jpg
+      # 发财哆啦A梦图（主页空位用，2026-11-23 用户定）。
+      - Free/Resources/fortune-doraemon.png
+      - Free/Assets.xcassets
+    info:
+      path: Free/Info.plist
+      # 后台音频模式必须同时写在这里：实测只写 Info.plist 文件不够，
+      # 构建出的 .app 里 UIBackgroundModes 会丢（2026-11-19 构建日志验证步骤报 Does Not Exist），
+      # 音乐一切后台就被系统挂起、立刻停。写进 properties 强制 XcodeGen 把它打进包。
+      properties:
+        UIBackgroundModes:
+          - audio
+        NSMotionUsageDescription: "检测周围磁场强度，用于金属探测器功能"
+        NSLocationWhenInUseUsageDescription: "获取当前位置，用于显示当地天气"
+        NSPhotoLibraryAddUsageDescription: "保存图片到相册，用于必应壁纸、图片压缩、纯色图等工具的导出（2026-11-24 新增 23 个工具时加；PHPicker 选图本身不需要权限）"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.pages.moontv_92w.twa.v2
+        PRODUCT_NAME: Free
+        INFOPLIST_FILE: Free/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
