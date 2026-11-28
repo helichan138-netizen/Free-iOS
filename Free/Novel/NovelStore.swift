@@ -1012,7 +1012,7 @@ extension NovelStore {
         let contentHost = regexFirst(clean, pattern: #"<input id="content_url"[^>]*value="([^"]*)""#) ?? ""
         let bookURL = regexFirst(clean, pattern: #"<input id="url"[^>]*value="([^"]*)""#) ?? ""
         let bookTitle = regexFirst(clean, pattern: #"<input id="novels_name"[^>]*value="([^"]*)""#) ?? book.title
-        let rows = regexGroups(clean, pattern: #"<dd><a href="([^"]+)">([^<]{1,120})</a></dd>"#)
+        let rows = regexGroups(clean, pattern: #"<(?:dd|li)><a href="([^"]+)"[^>]*>([^<]{1,120})</a></(?:dd|li)>"#)
         var chapters: [NovelChapter] = []
         var seen = Set<String>()
         for (i, g) in rows.enumerated() {
