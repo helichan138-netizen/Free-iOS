@@ -355,6 +355,8 @@ final class MangaStore: ObservableObject {
                     self.homeError = nil
                     self.saveCachedHome(items, source: source)
                 } else if self.homeItems.isEmpty {
+                    let name = (source >= 0 && source < MangaSource.names.count) ? MangaSource.names[source] : "源\(source)"
+                    AppLog.log("漫画首页失败 source=\(name) error=\(error ?? "-")")
                     self.homeError = error ?? "没有找到内容，源可能改版了"
                 } else {
                     // 有缓存时刷新失败不清空列表，只记一条弱提示（首页不挡路）。

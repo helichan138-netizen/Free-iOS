@@ -170,15 +170,18 @@ final class VideoStore: ObservableObject {
             guard let self = self, token == self.homeToken else { return }
             self.homeLoading = false
             guard let html = html else {
+                AppLog.log("影视首页失败 source=\(source.name) url=\(source.baseURL)")
                 self.homeError = "打不开这个源，检查网络后重试"
                 return
             }
             if let reason = Self.blockedReason(html: html) {
+                AppLog.log("影视首页被拦截 source=\(source.name) reason=\(reason)")
                 self.homeError = reason
                 return
             }
             let items = Self.parseItems(html: html, baseURL: source.baseURL)
             if items.isEmpty {
+                AppLog.log("影视首页解析空 source=\(source.name)")
                 self.homeError = "这个源暂时解析不到内容（可能改版了），可以在 Safari 里打开"
             } else {
                 self.homeItems = items
@@ -207,15 +210,18 @@ final class VideoStore: ObservableObject {
             guard let self = self, token == self.searchToken else { return }
             self.searching = false
             guard let html = html else {
+                AppLog.log("影视搜索失败 url=\(url)")
                 self.searchError = "搜索打不开，检查网络后重试"
                 return
             }
             if let reason = Self.blockedReason(html: html) {
+                AppLog.log("影视搜索被拦截 reason=\(reason)")
                 self.searchError = reason
                 return
             }
             let items = Self.parseItems(html: html, baseURL: self.currentSource.baseURL)
             if items.isEmpty {
+                AppLog.log("影视搜索无结果 q=\(q)")
                 self.searchError = "没搜到相关影片，换个关键词试试"
             } else {
                 self.searchItems = items

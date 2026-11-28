@@ -30,30 +30,24 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// 工具分区左边缘右滑的 UIKit 驱动（2026-11-24：工具列表页左滑回不了主页
-/// + 列表本身难滑的修法）。
+/// 左边缘右滑的 UIKit 驱动（2026-11-24 先给工具分区用：工具列表页左滑回不了主页
+/// + 列表本身难滑；2026-11-29 扩到全部分区：SwiftUI 根手势是 simultaneousGesture，
+/// 全宽卡片（吃瓜、小说行）在右滑时手指始终在卡片内，Button 会误触打开内容）。
 ///
-/// 根因：根视图的 SwiftUI DragGesture（.simultaneousGesture 挂在
+/// 根因（工具页）：根视图的 SwiftUI DragGesture（.simultaneousGesture 挂在
 /// GeometryReader 上）与工具页的 SwiftUI ScrollView 的 pan 手势在 SwiftUI
 /// 手势仲裁里抢同一串触摸，且是双向、静默的——横向边缘拖动时 ScrollView
 /// 的 pan 赢了，根手势被静默取消（onChanged/onEnded 全不跑），左滑没反应；
 /// 纵向滚动时根手势又不定时抢走触摸，滚动起不来或断断续续，列表难滑。
-/// 工具页内部是干净的（ToolsHubView 没有手势，卡片只是普通 Button），
-/// 没有别的能干扰滚动的东西；也不是刷新/重计算卡的（列表页没有定时刷新，
-/// 卡片是纯静态文本）。
 ///
-/// 修法：工具分区（列表 + 详情）整个模式的左滑改走 UIKit 的
-/// UIScreenEdgePanGestureRecognizer（挂在 key window 上，祖先级视角，
-/// 和 UINavigationController 的 interactive pop 是同一机制，天然和
+/// 修法：左滑改走 UIKit 的 UIScreenEdgePanGestureRecognizer（挂在 key window 上，
+/// 祖先级视角，和 UINavigationController 的 interactive pop 是同一机制，天然和
 /// ScrollView 共存：只认贴左边缘起手、向右的拖动，纵向拖动它自己先失败，
-/// 不抢滚动）。同时 SwiftUI 根手势在 tools 模式下根本不挂
-///（见 simultaneousGestureIfEnabled 的调用处），ScrollView 的 pan 在工具页
-/// 不再有竞争者，纵向滚动回到系统默认行为。
-/// 整个 tools 模式统一走 UIKit（不只列表页），是故意的：只在列表页拆、
-/// 详情页留 SwiftUI 的话，开关条件随 selectedTool 翻转，SwiftUI 会把
-/// GeometryReader 子树当新视图重建，列表滚到的位置每次开关工具都会丢回顶部。
-/// 手势逻辑本身没变：两路都调 ContentView 的 edgeDragChanged/edgeDragEnded，
-/// 去向、跟手、橡皮筋、完成条件、滑出收尾和 pressBack 都和原来一样。
+/// 不抢滚动）。认出拖动时它会取消视图里的点按，所以全宽卡片的 Button
+/// 不会在右滑时误触。SwiftUI 根手势还留着当兜底（tools 模式下不挂），
+/// 两路都调 ContentView 的 edgeDragChanged/edgeDragEnded，重复触发时
+/// 第二路是空操作（edgeDragActive / edgeCompleting 守卫）。去向、跟手、
+/// 橡皮筋、完成条件、滑出收尾和 pressBack 都和原来一样。
 final class ToolsEdgePanInstaller: NSObject, ObservableObject, UIGestureRecognizerDelegate {
 
     /// UIKit 边缘手势发来的拖动进行中通知（userInfo: dx, dy，都是 Double）。
@@ -349,10 +343,22 @@ struct ContentView: View {
         }
         .onAppear {
             store.restoreOnLaunch()
-            // 工具分区左滑由 UIKit 边缘手势接管（tools 模式全程：列表 + 详情）。
-            edgePanInstaller.isActive = { [weak store] in store?.mode == .tools }
+            // 左滑返回由 UIKit 边缘手势接管（全部分区，不只 tools）：
+            // UIScreenEdgePanGestureRecognizer 认出左边缘拖动时会取消
+            // 视图里的点按，全宽卡片（吃瓜、小说行）在右滑时手指不出界、
+            // Button 会误触的问题就是这么修的（2026-11-29 吃瓜左滑闪资讯）。
+            // SwiftUI 根手势还留着当兜底：两路调同一套
+            // edgeDragChanged/edgeDragEnded，重复触发时第二路是空操作。
+            edgePanInstaller.isActive = { [weak store] in
+                guard let store = store else { return false }
+                return store.mode != .home
+                    && store.nativePlayerRequest == nil
+                    && !store.splashVisible
+                    && !store.settingsOpen
+            }
             edgePanInstaller.installIfNeeded()
         }
+        .onChange(of: showingSettings) { store.settingsOpen = $0 }
         .onChange(of: store.mode) { _ in
             // 模式一变就清掉边缘拖动状态：按返回键 / 切页和手势返回抢跑时，
             // 拖动可能中途被打断、onEnded 没跑复位，页面会卡在半路
@@ -411,6 +417,7 @@ struct ContentView: View {
         if !edgeDragActive {
             edgeDragActive = true
             edgeDragDestination = store.edgeBackDestination()
+            AppLog.log("左滑开始 mode=\(store.mode) 目标=\(edgeDragDestination)")
             // 新拖动接管：之前那次滑出收尾作废（它的 asyncAfter
             // 会因 edgeDragActive 为真而跳过 pressBack），清掉
             // 标志，免得后面的兜底复位被它挡住。
@@ -450,6 +457,7 @@ struct ContentView: View {
         // 完成条件：滑过 1/3 屏宽，或按当前速度的预判落点过半屏（快甩也算）。
         // 被取消的手势不算完成，直接弹回。
         let shouldComplete = !cancelled && (dx > width / 3 || predictedDx > width / 2)
+        AppLog.log("左滑松手 \(shouldComplete ? "完成" : "弹回") 目标=\(edgeDragDestination) dx=\(Int(dx))")
         if shouldComplete {
             switch edgeDragDestination {
             case .home:

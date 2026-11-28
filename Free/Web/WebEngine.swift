@@ -187,6 +187,10 @@ final class WebEngine: NSObject, ObservableObject {
     /// 网页能不能后退（只判断，不执行；左边缘右滑手势预判去向用）。
     var canGoBack: Bool { webView.canGoBack }
 
+    /// 后退栈顶（按返回会去到的上一页地址）：分区共用一个 WebView，
+    /// 进分区会把上个分区的地址压进历史栈；AppStore 用它拦跨分区后退。
+    var backItemURL: String? { webView.backForwardList.backItem?.url?.absoluteString }
+
     /// 后退；能退返回 true（复刻安卓返回键先调 webView.goBack 的逻辑）。
     @discardableResult
     func goBack() -> Bool {

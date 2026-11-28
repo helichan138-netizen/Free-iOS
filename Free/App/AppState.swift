@@ -245,6 +245,9 @@ final class AppStore: ObservableObject {
     /// 按返回要回上一层）。
     @Published var selectedTool: ToolID?
     @Published var splashVisible = true
+    /// 设置页（sheet）是否打开：UIKit 边缘手势（挂在 window 上，sheet 也能收到）
+    /// 要靠它判断该不该响应，免得在设置页左滑时背后切了分区。
+    @Published var settingsOpen = false
     @Published var errorVisible = false
     @Published var errorMessage = ""
 
@@ -845,6 +848,7 @@ final class AppStore: ObservableObject {
             }
             webModeSections.remove(section)
             webEngine.pauseAllVideos()
+            AppLog.log("进分区 section=\(section) 原生")
             let homeURL = currentSourceURL(for: section)
             if !homeURL.isEmpty { recordRecent(section: section, url: homeURL) }
             return
@@ -974,6 +978,7 @@ final class AppStore: ObservableObject {
     /// 记标志、切模式、在共享 WebView 里打开该地址。
     func enterWebMode(section: Int, url: String, restoreScrollY: Int = 0) {
         guard !url.isEmpty else { return }
+        AppLog.log("进网页版 section=\(section) url=\(url)")
         webModeSections.insert(section)
         mode = AppStore.mode(forSection: section)
         hideAllPanels()
@@ -987,14 +992,17 @@ final class AppStore: ObservableObject {
 
     /// 某原生分区退出网页版（回原生界面）。
     func exitWebMode(section: Int) {
+        AppLog.log("出网页版 section=\(section)")
         webModeSections.remove(section)
     }
 
     /// 影视点选集：先抽直链，有则开原生播放器，没有回落网页版播。
     func playVideo(playURL: String, title: String) {
+        AppLog.log("点播 playURL=\(playURL) title=\(title)")
         video.extractStreamURL(pageURL: playURL) { [weak self] stream in
             guard let self = self else { return }
             if let stream = stream, !stream.isEmpty {
+                AppLog.log("点播：抽到直链，开原生播放器")
                 self.nativePlayerRequest = NativePlayerRequest(
                     streamURL: stream,
                     pageURL: playURL,
@@ -1003,6 +1011,7 @@ final class AppStore: ObservableObject {
                     referer: playURL
                 )
             } else {
+                AppLog.log("点播：没抽到直链，回落网页版")
                 self.enterWebMode(section: 0, url: playURL)
             }
         }
@@ -1010,6 +1019,7 @@ final class AppStore: ObservableObject {
 
     /// 游戏点按：游戏本身只能在 WebView 里跑，进网页版全屏开游戏。
     func playGame(url: String, title: String) {
+        AppLog.log("开游戏 url=\(url) title=\(title)")
         enterWebMode(section: 3, url: url)
     }
 
@@ -1033,6 +1043,24 @@ final class AppStore: ObservableObject {
         case 3: return game.canGoBack
         default: return false
         }
+    }
+
+    /// WebView 按返回会不会退到别的分区去。
+    /// 四个分区共用一个 WebView，进分区会把上个分区的地址压进历史栈；
+    /// 不拦的话，在影视页左滑会退回小说站（2026-11-29 用户报：影视/漫画/
+    /// 游戏左滑都回到了小说页面）。只拦“上一页是别的分区源站”这种情况，
+    /// 站内正常后退（同站不同页、站外链接）不受影响。
+    func webBackIsOtherSection(_ section: Int) -> Bool {
+        guard let backURL = webEngine.backItemURL, !backURL.isEmpty else { return false }
+        guard let backHost = URL(string: backURL)?.host else { return false }
+        for other in 0...3 where other != section {
+            let hosts = sources(for: other).compactMap { URL(string: $0.url)?.host }
+            if hosts.contains(backHost) {
+                AppLog.log("拦截跨分区后退 section=\(section) backURL=\(backURL)")
+                return true
+            }
+        }
+        return false
     }
 
     // MARK: - 返回键（照 onBackPressed 的顺序）
@@ -1077,9 +1105,10 @@ final class AppStore: ObservableObject {
             selectedTool = nil
             return
         }
-        // 收藏/历史/我的/学习/新闻/每日推荐/工具页：直接回主页，不碰 WebView（WebView 是藏着的，
+        // 收藏/历史/我的/美食/学习/新闻/每日推荐/工具页：直接回主页，不碰 WebView（WebView 是藏着的，
         // 不能在这里 goBack，否则会在看不见的页面里后退）。
-        if mode == .favorites || mode == .history || mode == .mine || mode == .learn || mode == .news || mode == .recommend || mode == .tools {
+        if mode == .favorites || mode == .history || mode == .mine || mode == .food || mode == .learn || mode == .news || mode == .recommend || mode == .tools {
+            AppLog.log("返回：回主页 mode=\(mode)")
             showHome()
             return
         }
@@ -1088,11 +1117,26 @@ final class AppStore: ObservableObject {
         if mode == .movie || mode == .manga || mode == .novel || mode == .game {
             let section = AppStore.section(forMode: mode)
             if webModeSections.contains(section) {
-                if webEngine.goBack() { return }
+                // 上一页是别的分区的站：不退 WebView，直接回原生界面
+                //（否则影视页左滑会退回小说站）。
+                if webBackIsOtherSection(section) {
+                    AppLog.log("返回：跨分区拦截，出网页版 section=\(section)")
+                    exitWebMode(section: section)
+                    return
+                }
+                if webEngine.goBack() {
+                    AppLog.log("返回：网页后退 section=\(section)")
+                    return
+                }
+                AppLog.log("返回：出网页版 section=\(section)")
                 exitWebMode(section: section)
                 return
             }
-            if nativeGoBack(for: section) { return }
+            if nativeGoBack(for: section) {
+                AppLog.log("返回：原生退一层 section=\(section)")
+                return
+            }
+            AppLog.log("返回：回主页 section=\(section) 原生")
             showHome()
             return
         }
@@ -1127,6 +1171,9 @@ final class AppStore: ObservableObject {
         if mode == .movie || mode == .manga || mode == .novel || mode == .game {
             let section = AppStore.section(forMode: mode)
             if webModeSections.contains(section) {
+                // 上一页是别的分区的站：预判为关一层（回原生界面），
+                // 不走 WebView 后退（否则影视页左滑会退回小说站）。
+                if webBackIsOtherSection(section) { return .closeLayer }
                 if webEngine.canGoBack { return .webBack }
                 return .closeLayer
             }
@@ -1187,6 +1234,7 @@ final class AppStore: ObservableObject {
     // MARK: - 页面回调（WebEngine 接到 AppStore）
 
     private func handlePageFinished(url: String, title: String?) {
+        AppLog.log("网页加载完 url=\(url)")
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.hideSplash()
@@ -1225,6 +1273,7 @@ final class AppStore: ObservableObject {
     }
 
     private func handleLoadError(url: String, error: String) {
+        AppLog.log("网页加载失败 url=\(url) error=\(error)")
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.loadFailed = true

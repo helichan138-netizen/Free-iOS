@@ -173,12 +173,14 @@ final class NovelStore: ObservableObject {
                     self.fetchingHome = false
                     self.homeLoading = false
                     guard let html = html else {
+                        AppLog.log("小说首页失败 source=笔趣阁 url=\(Self.shu9999Host)/")
                         self.homeError = "首页加载失败，点一下重试"
                         return
                     }
                     if let finalURL = finalURL { self.updateShu9999Brand(from: finalURL)}
                     let books = Self.parseShu9999Home(html)
                     if books.isEmpty {
+                        AppLog.log("小说首页解析空 source=笔趣阁")
                         self.homeError = "首页解析失败，可能是站点改版了"
                     } else {
                         self.homeBooks = books
@@ -194,11 +196,13 @@ final class NovelStore: ObservableObject {
                     self.fetchingHome = false
                     self.homeLoading = false
                     guard let html = html else {
+                        AppLog.log("小说首页失败 source=owlook url=\(Self.owlookHost)/")
                         self.homeError = "首页加载失败，点一下重试"
                         return
                     }
                     let hot = Self.parseOwlookHot(html)
                     if hot.isEmpty {
+                        AppLog.log("小说首页解析空 source=owlook")
                         self.homeError = "首页解析失败，可能是站点改版了"
                     } else {
                         self.hotSearches = hot
@@ -245,11 +249,13 @@ final class NovelStore: ObservableObject {
                     guard self.isSearching && self.searchQuery == q else { return }
                     self.searchLoading = false
                     guard let html = html else {
+                        AppLog.log("小说搜索失败 source=笔趣阁 q=\(q)")
                         self.searchError = "搜索失败，点一下重试"
                         return
                     }
                     let books = Self.parseShu9999Search(html)
                     if books.isEmpty {
+                        AppLog.log("小说搜索无结果 source=笔趣阁 q=\(q)")
                         self.searchError = "没搜到“\(q)”"
                     } else {
                         self.searchResults = books

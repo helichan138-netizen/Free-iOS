@@ -8,6 +8,7 @@
 // 两个开关；「允许 HTTP 播放源（混合内容）」开关；
 // 「站外链接用系统浏览器打开」开关（假开关，全工程没有任何地方按它决策）。
 import SwiftUI
+import UIKit
 
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
@@ -19,6 +20,10 @@ struct SettingsView: View {
     @State private var orientationMode = 0
     @State private var gestureBrightness = true
     @State private var gestureVolume = true
+    /// 诊断日志：分享 sheet 开关、文件大小、最近 10 行预览。
+    @State private var showingShare = false
+    @State private var logSizeText = "0 KB"
+    @State private var logPreview = "（暂无日志）"
 
     private let uaEntries = ["默认（带 MoonTV 标识）", "桌面 Chrome"]
     private let orientationEntries = ["全屏时自动横屏", "跟随系统"]
@@ -65,6 +70,39 @@ struct SettingsView: View {
                         .foregroundColor(TEXT)
                         .padding(.top, 6)
 
+                    SectionTitle(text: "诊断日志")
+                    Text("出问题时把日志发给小慕，就能精准定位，不用再靠猜。")
+                        .font(.system(size: 12))
+                        .foregroundColor(SUBTITLE)
+                        .padding(.top, 6)
+                    Text("日志大小：\(logSizeText)")
+                        .font(.system(size: 14))
+                        .foregroundColor(TEXT)
+                        .padding(.top, 6)
+                    Button("分享日志（TXT，可发到微信）") {
+                        AppLog.ensureFile()
+                        showingShare = true
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(PINK)
+                    .padding(.top, 8)
+                    Button("清空日志") {
+                        AppLog.clear()
+                        logSizeText = "0 KB"
+                        logPreview = "（已清空）"
+                    }
+                    .font(.system(size: 14))
+                    .foregroundColor(SUBTITLE)
+                    .padding(.top, 8)
+                    Text(logPreview)
+                        .font(.system(size: 11))
+                        .foregroundColor(SUBTITLE)
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(SURFACE)
+                        .cornerRadius(8)
+                        .padding(.top, 8)
+
                     SectionTitle(text: "免责声明")
                     Text("本软件仅供个人学习与娱乐使用，严禁用于任何商业用途。软件内所有内容均来源于互联网公开资源，版权归原作者及相关权利方所有；如有侵权，请联系删除。")
                         .font(.system(size: 12))
@@ -85,6 +123,9 @@ struct SettingsView: View {
         }
         .onAppear(perform: load)
         .onDisappear(perform: save)
+        .sheet(isPresented: $showingShare) {
+            ActivityView(items: [AppLog.fileURL])
+        }
     }
 
     private func load() {
@@ -93,6 +134,9 @@ struct SettingsView: View {
         orientationMode = defaults.integer(forKey: "orientation_mode").coerceIn(0, 1)
         gestureBrightness = defaults.object(forKey: "gesture_brightness") == nil ? true : defaults.bool(forKey: "gesture_brightness")
         gestureVolume = defaults.object(forKey: "gesture_volume") == nil ? true : defaults.bool(forKey: "gesture_volume")
+        logSizeText = AppLog.fileSizeText()
+        let lines = AppLog.readText().components(separatedBy: "\n").filter { !$0.isEmpty }
+        logPreview = lines.isEmpty ? "（暂无日志）" : lines.suffix(10).joined(separator: "\n")
     }
 
     private func save() {
@@ -102,4 +146,16 @@ struct SettingsView: View {
         defaults.set(gestureBrightness, forKey: "gesture_brightness")
         defaults.set(gestureVolume, forKey: "gesture_volume")
     }
+}
+
+/// 系统分享面板（UIActivityViewController）：传文件 URL 就是分享文件本身，
+/// 微信会出现在分享目标里，可直接把日志 TXT 发到微信。
+struct ActivityView: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
