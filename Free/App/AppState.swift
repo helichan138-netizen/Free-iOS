@@ -846,6 +846,12 @@ final class AppStore: ObservableObject {
                 enterWebMode(section: section, url: url, restoreScrollY: restoreY)
                 return
             }
+            // MoonTV 只能走网页版自动登录：原生拉不到（要登录，localstorage 会话），
+            // 进影视分区且当前源是 MoonTV 时直接进网页版，不闪错误页。
+            if section == 0 && video.selectedSourceIndex == 0 {
+                enterWebMode(section: 0, url: VideoStore.sources[0].baseURL)
+                return
+            }
             webModeSections.remove(section)
             webEngine.pauseAllVideos()
             AppLog.log("进分区 section=\(section) 原生")
@@ -994,6 +1000,11 @@ final class AppStore: ObservableObject {
     func exitWebMode(section: Int) {
         AppLog.log("出网页版 section=\(section)")
         webModeSections.remove(section)
+        // MoonTV 没有原生界面：从网页版退出来时切到千千，
+        // 免得回原生页只剩“要先登录”的死胡同。
+        if section == 0 && video.selectedSourceIndex == 0 {
+            video.selectSource(2)
+        }
     }
 
     /// 影视点选集：先抽直链，有则开原生播放器，没有回落网页版播。

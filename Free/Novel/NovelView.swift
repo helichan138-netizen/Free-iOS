@@ -288,7 +288,7 @@ struct NovelView: View {
 
     /// 书行：封面（有图显示图，没图显示书名首字）+ 书名/作者/最新章节/分类。
     private func bookRow(_ book: NovelBook) -> some View {
-        Button(action: { store.openBook(book) }) {
+        Button(action: { if EdgeSwipeTapGuard.suppressed { return }; store.openBook(book) }) {
             HStack(alignment: .top, spacing: 12) {
                 bookCover(book, width: 52, height: 70)
                 VStack(alignment: .leading, spacing: 4) {

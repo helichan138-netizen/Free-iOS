@@ -197,6 +197,7 @@ struct GameView: View {
             LazyVGrid(columns: gridColumns, spacing: 16) {
                 ForEach(store.filteredGames) { game in
                     Button {
+                        if EdgeSwipeTapGuard.suppressed { return }
                         onPlayGame(game.url, game.title)
                     } label: {
                         VStack(spacing: 6) {

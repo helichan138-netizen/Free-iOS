@@ -536,21 +536,28 @@ final class NovelStore: ObservableObject {
 extension NovelStore {
     /// 15 秒超时的 GET；非 2xx 或没数据算失败。回调给 data 和重定向后的最终 URL。
     /// URLSession 会自动处理 gzip 解压和重定向跟随。
-    private func get(_ urlString: String, completion: @escaping (Data?, String?) -> Void) {
+    private func get(_ urlString: String, retriesLeft: Int = 1, completion: @escaping (Data?, String?) -> Void) {
         guard let url = URL(string: urlString) else {
             completion(nil, nil)
             return
         }
         var req = URLRequest(url: url, timeoutInterval: 15)
         req.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
-        URLSession.shared.dataTask(with: req) { data, response, error in
-            guard error == nil,
-                  let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  let data = data else {
-                completion(nil, nil)
+        URLSession.shared.dataTask(with: req) { [weak self] data, response, error in
+            if error == nil,
+               let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+               let data = data {
+                completion(data, response?.url?.absoluteString)
                 return
             }
-            completion(data, response?.url?.absoluteString)
+            // 手机网络抖动/代理慢时首发常失败，0.5 秒后重试一次。
+            if retriesLeft > 0, let self = self {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    self.get(urlString, retriesLeft: retriesLeft - 1, completion: completion)
+                }
+                return
+            }
+            completion(nil, nil)
         }.resume()
     }
 

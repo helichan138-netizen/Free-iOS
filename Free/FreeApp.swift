@@ -7,6 +7,20 @@ import SwiftUI
 import UIKit
 import Combine
 
+/// 左滑返回时的点按抑制：边缘右滑认出后 0.6 秒内、松手后 0.5 秒内忽略
+/// 行/格点按。全宽卡片（吃瓜、小说行）和网格格（游戏、漫画、影视）在右滑时
+/// 手指始终在可点区域内，Button 会在抬手时误触打开内容——2026-11-29
+/// 诊断日志证实：游戏左滑后“开游戏”误触、吃瓜左滑后资讯闪一下。
+/// UIKit 边缘手势的触摸取消拦不住它（点按在手势结束后的抬手时触发），
+/// 所以用时间戳硬拦：各分区点按入口先查 EdgeSwipeTapGuard.suppressed。
+enum EdgeSwipeTapGuard {
+    static var suppressUntil: Date = .distantPast
+    static var suppressed: Bool { Date() < suppressUntil }
+    static func suppressFor(seconds: TimeInterval = 0.5) {
+        suppressUntil = Date().addingTimeInterval(seconds)
+    }
+}
+
 @main
 struct FreeApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
@@ -423,6 +437,8 @@ struct ContentView: View {
             // 标志，免得后面的兜底复位被它挡住。
             edgeCompleting = false
         }
+        // 左滑认出后忽略点按（慢拖时每次 onChanged 都续期，免得 0.6 秒过期）。
+        EdgeSwipeTapGuard.suppressFor(seconds: 0.6)
         switch edgeDragDestination {
         case .home:
             // 全跟手，不超过一屏宽。
@@ -453,6 +469,8 @@ struct ContentView: View {
             return
         }
         edgeDragActive = false
+        // 松手后 0.5 秒内仍忽略点按：点按在手指抬起时触发，晚于手势结束。
+        EdgeSwipeTapGuard.suppressFor(seconds: 0.5)
         let width = UIScreen.main.bounds.width
         // 完成条件：滑过 1/3 屏宽，或按当前速度的预判落点过半屏（快甩也算）。
         // 被取消的手势不算完成，直接弹回。

@@ -210,6 +210,7 @@ struct NewsView: View {
     }
 
     private func open(_ item: NewsItem) {
+        if EdgeSwipeTapGuard.suppressed { return }
         guard let url = URL(string: item.url) else { return }
         safariItem = SafariItem(url: url)
     }

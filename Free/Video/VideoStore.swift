@@ -148,6 +148,17 @@ final class VideoStore: ObservableObject {
         loadHome()
     }
 
+    /// 选 MoonTV 但不拉原生首页（MoonTV 只能走网页版自动登录，原生永远
+    /// 是“要先登录”死胡同）：只记序号、清搜索/详情，返回 MoonTV 首页地址
+    /// 供 VideoView 直接进网页版；网页版自动登录，不用手动输密码。
+    func selectMoonTV() -> String {
+        clearSearch()
+        closeDetail()
+        selectedSourceIndex = 0
+        defaults.set(0, forKey: "video_native_source")
+        return Self.sources[0].baseURL
+    }
+
     /// 刷新当前页：搜索态重搜，否则重拉首页。
     func refreshCurrent() {
         if searchActive {

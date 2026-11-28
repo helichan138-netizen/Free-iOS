@@ -105,6 +105,13 @@ final class WebEngine: NSObject, ObservableObject {
 
         let contentController = WKUserContentController()
         configuration.userContentController = contentController
+        // MoonTV 自动登录常驻监听：登录页是 Next.js SPA，跳 /login 常是
+        // 客户端路由（不触发 didFinish，handlePageFinished 里的 autoLoginJS
+        // 跑不到），靠 MutationObserver 盯密码框（只在 moontv 域名 + /login 生效）。
+        if !Secrets.autoLoginPassword.isEmpty {
+            let loginObserver = WKUserScript(source: WebJS.autoLoginObserverJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+            contentController.addUserScript(loginObserver)
+        }
 
         self.webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()

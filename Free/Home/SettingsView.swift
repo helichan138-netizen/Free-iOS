@@ -124,7 +124,7 @@ struct SettingsView: View {
         .onAppear(perform: load)
         .onDisappear(perform: save)
         .sheet(isPresented: $showingShare) {
-            ActivityView(items: [AppLog.fileURL])
+            ActivityView(items: [AppLog.fileURL]) { showingShare = false }
         }
     }
 
@@ -152,9 +152,16 @@ struct SettingsView: View {
 /// 微信会出现在分享目标里，可直接把日志 TXT 发到微信。
 struct ActivityView: UIViewControllerRepresentable {
     let items: [Any]
+    var onDone: (() -> Void)? = nil
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let vc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        // 分享完成/取消后把 sheet 状态关掉：否则从微信回来时 SwiftUI 还以为
+        // 分享面板开着，设置页卡在缩小态“不缩回”（2026-11-29 用户报）。
+        vc.completionWithItemsHandler = { _, _, _, _ in
+            onDone?()
+        }
+        return vc
     }
 
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}

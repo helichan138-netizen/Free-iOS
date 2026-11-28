@@ -106,7 +106,17 @@ struct VideoView: View {
                 ForEach(VideoStore.sources.indices, id: \.self) { i in
                     let source = VideoStore.sources[i]
                     let selected = (i == store.selectedSourceIndex)
-                    Button(action: { store.selectSource(i) }) {
+                    Button(action: {
+                        if i == 0 {
+                            // MoonTV 只能走网页版自动登录：原生拉不到（要登录），
+                            // 点芯片直接进网页版，不闪“要先登录”错误页。
+                            if let onOpenWeb = onOpenWeb {
+                                onOpenWeb(store.selectMoonTV())
+                            }
+                        } else {
+                            store.selectSource(i)
+                        }
+                    }) {
                         Text(source.name)
                             .font(.system(size: 14, weight: selected ? .bold : .regular))
                             .foregroundColor(selected ? .black : TEXT)
@@ -386,7 +396,7 @@ private struct VideoCard: View {
     let onTap: () -> Void
 
     var body: some View {
-        Button(action: onTap) {
+        Button(action: { if EdgeSwipeTapGuard.suppressed { return }; onTap() }) {
             VStack(alignment: .leading, spacing: 6) {
                 PosterImage(urlString: item.posterURL)
                     .frame(maxWidth: .infinity)

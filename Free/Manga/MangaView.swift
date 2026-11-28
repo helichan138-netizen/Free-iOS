@@ -77,6 +77,11 @@ enum MangaImageCache {
             completion(nil)
             return
         }
+        // 失败重试一次（手机网络抖动/代理慢时首发常超时），仍失败记日志方便定位。
+        attemptFetch(url: url, headers: headers, referer: referer, cacheToDisk: cacheToDisk, urlString: urlString, retriesLeft: 1, completion: completion)
+    }
+
+    private static func attemptFetch(url: URL, headers: [String: String], referer: String?, cacheToDisk: Bool, urlString: String, retriesLeft: Int, completion: @escaping (UIImage?) -> Void) {
         var req = URLRequest(url: url, timeoutInterval: 15)
         req.setValue(MangaStore.userAgent, forHTTPHeaderField: "User-Agent")
         if let referer = referer {
@@ -86,14 +91,20 @@ enum MangaImageCache {
             req.setValue(value, forHTTPHeaderField: key)
         }
         URLSession.shared.dataTask(with: req) { data, response, _ in
-            guard let data = data,
-                  let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  let img = UIImage(data: data) else {
-                DispatchQueue.main.async { completion(nil) }
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if let data = data, (200..<300).contains(status), let img = UIImage(data: data) {
+                save(img, urlString: urlString, toDisk: cacheToDisk)
+                DispatchQueue.main.async { completion(img) }
                 return
             }
-            save(img, urlString: urlString, toDisk: cacheToDisk)
-            DispatchQueue.main.async { completion(img) }
+            if retriesLeft > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    attemptFetch(url: url, headers: headers, referer: referer, cacheToDisk: cacheToDisk, urlString: urlString, retriesLeft: retriesLeft - 1, completion: completion)
+                }
+                return
+            }
+            AppLog.log("漫画图加载失败 url=\(url.host ?? urlString) status=\(status)")
+            DispatchQueue.main.async { completion(nil) }
         }.resume()
     }
 
@@ -438,7 +449,7 @@ struct MangaView: View {
     private func mangaGrid(items: [MangaItem]) -> some View {
         LazyVGrid(columns: mangaGridColumns, spacing: 16) {
             ForEach(items) { item in
-                Button(action: { store.openManga(item) }) {
+                Button(action: { if EdgeSwipeTapGuard.suppressed { return }; store.openManga(item) }) {
                     VStack(alignment: .leading, spacing: 6) {
                         ZStack {
                             if let cover = item.coverURL, !cover.isEmpty {
@@ -485,6 +496,7 @@ struct MangaView: View {
     private func refererFor(source: Int) -> String? {
         switch source {
         case 0: return "https://mycomic.com/"
+        case 1: return "https://komiic.cc/"
         case 2: return "https://www.manben.com/"
         case 3: return "https://kzo.moe/"
         default: return nil
@@ -614,7 +626,7 @@ struct MangaView: View {
                 LazyVStack(spacing: 0) {
                     // 最新话在最上面
                     ForEach(store.detailChapters.reversed(), id: \.id) { chapter in
-                        Button(action: { store.openChapter(chapter) }) {
+                        Button(action: { if EdgeSwipeTapGuard.suppressed { return }; store.openChapter(chapter) }) {
                             HStack {
                                 Text(chapter.title)
                                     .font(.system(size: 15))
