@@ -1,9 +1,11 @@
 // FoodStore.swift —— 美食分区状态（原生界面，不走 WebView）。
 // 推荐页：内置招牌菜数据（FoodData），城市默认广州、存 UserDefaults food_city。
-// 学做菜页：HowToCook（Anduin2017/HowToCook，Unlicense，约 389 道菜，
+// 学做菜页：HowToCook（Anduin2017/HowToCook，Unlicense，374 道菜，
 // 10 个分类：荤菜/素菜/主食/汤与粥/早餐/水产/甜品/饮品/半成品加工/酱料）。
-// 索引走 jsDelivr 主、raw 兜底（用户手机分流代理打不开 raw，所以 jsDelivr
-// 必须在先）；15 秒超时 + iPhone UA；索引本地缓存（先显示缓存再刷新）。
+// 内置数据离线优先：索引见 HowToCookBundled.swift（374 道）、详情见
+// howtocook-details.json（按 path 索引），进分区直接显示，不再等网络；
+// 网络只做后台刷新（jsDelivr 主、raw 兜底，15 秒超时 + iPhone UA），
+// 刷新失败也不报错，只提示显示内置数据；索引本地缓存（先显示缓存再刷新）。
 // 菜谱路径不手拼，从 README 链接里解析（两种形态：
 // dishes/<分类>/<菜名>.md 和 dishes/<分类>/<菜名>/<菜名>.md 文件夹形态）。
 // 单菜格式：预估烹饪难度（★）、预估卡路里、## 必备原料和工具（-/* bullet）、
@@ -23,7 +25,8 @@ struct HowToCookRecipe: Identifiable, Codable, Hashable {
 }
 
 /// 单菜解析结果：难度（★ 个数，0 = 没解析到）、卡路里原文、原料、编号步骤。
-struct HowToCookDetail {
+/// Codable：内置 howtocook-details.json 直接解码成它。
+struct HowToCookDetail: Codable {
     let difficulty: Int
     let calories: String
     let ingredients: [String]
@@ -60,6 +63,16 @@ final class FoodStore: ObservableObject {
     /// HowToCook 10 个分类（README 路径第二段就是分类名，只认这 10 个）。
     static let recipeCategories = ["荤菜", "素菜", "主食", "汤与粥", "早餐", "水产", "甜品", "饮品", "半成品加工", "酱料"]
 
+    /// README 路径第二段是英文目录名，映射到中文分类。
+    /// 原代码直接按中文过滤，英文目录名一个都对不上，解析结果恒为空——这是
+    /// “学做菜打不开”的第二个根因（第一个是手机网络拉不到 jsDelivr/raw）。
+    static let englishCategoryMap: [String: String] = [
+        "meat_dish": "荤菜", "vegetable_dish": "素菜", "staple": "主食",
+        "soup": "汤与粥", "breakfast": "早餐", "aquatic": "水产",
+        "dessert": "甜品", "drink": "饮品", "semi-finished": "半成品加工",
+        "condiment": "酱料",
+    ]
+
     /// “学做法”联动只挂确认有的 29 个菜名（HowToCook 索引里确实有）。
     static let learnableDishes: Set<String> = [
         "麻婆豆腐", "回锅肉", "宫保鸡丁", "鱼香肉丝", "水煮鱼", "地三鲜",
@@ -89,11 +102,15 @@ final class FoodStore: ObservableObject {
             recipes = cached.recipes
             indexCacheNote = cacheNoteText(savedAt: cached.savedAt)
         }
+        if recipes.isEmpty {
+            // 内置索引兜底：离线也能看，不再报“打不开”。
+            recipes = HowToCookBundled.recipes
+        }
     }
 
     // MARK: 推荐页
 
-    /// 当前城市 + 分类下的招牌菜（推荐 = 该城全部 33 道）。
+    /// 当前城市 + 分类下的招牌菜（推荐 = 该城全部 55 道）。
     var dishes: [FoodDish] {
         FoodData.dishes(for: selectedCity, category: selectedCategory)
     }
@@ -116,7 +133,7 @@ final class FoodStore: ObservableObject {
 
     // MARK: 学做菜页
 
-    /// 分类筛选 + 菜名搜索后的菜谱列表（搜索框输入即时过滤，389 条全量过滤不卡）。
+    /// 分类筛选 + 菜名搜索后的菜谱列表（搜索框输入即时过滤，374 条全量过滤不卡）。
     var filteredRecipes: [HowToCookRecipe] {
         var list = recipes
         if recipeCategory != "全部" {
@@ -162,6 +179,13 @@ final class FoodStore: ObservableObject {
         selectedRecipe = recipe
         if let cached = detailCache[recipe.path] {
             selectedDetail = cached
+            detailLoading = false
+            return
+        }
+        // 内置详情优先：命中直接显示，离线也能打开菜谱。
+        if let bundled = loadBundledDetails()[recipe.path] {
+            detailCache[recipe.path] = bundled
+            selectedDetail = bundled
             detailLoading = false
             return
         }
@@ -231,7 +255,8 @@ final class FoodStore: ObservableObject {
                     if self.recipes.isEmpty {
                         self.indexError = "菜谱加载失败：HowToCook 打不开，点一下重试"
                     } else {
-                        self.indexCacheNote = "刷新失败，显示缓存"
+                        // 内置索引已在，刷新失败只提示，不报错。
+                        self.indexCacheNote = "刷新失败，显示内置数据"
                     }
                 }
             }
@@ -261,6 +286,24 @@ final class FoodStore: ObservableObject {
                 openRecipe(recipe)
             }
         }
+    }
+
+    // MARK: 内置详情（howtocook-details.json，按 path 索引，懒加载一次）
+
+    private var bundledDetails: [String: HowToCookDetail]?
+    private var bundledDetailsLoaded = false
+
+    private func loadBundledDetails() -> [String: HowToCookDetail] {
+        if bundledDetailsLoaded { return bundledDetails ?? [:] }
+        bundledDetailsLoaded = true
+        guard let url = Bundle.main.url(forResource: "howtocook-details", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([String: HowToCookDetail].self, from: data) else {
+            bundledDetails = [:]
+            return [:]
+        }
+        bundledDetails = decoded
+        return decoded
     }
 
     // MARK: 通用请求
@@ -326,8 +369,8 @@ final class FoodStore: ObservableObject {
             let path = String(markdown[pathRange]).trimmingCharacters(in: .whitespacesAndNewlines)
             let parts = path.split(separator: "/")
             guard parts.count >= 3 else { continue }
-            let category = String(parts[1])
-            guard recipeCategories.contains(category) else { continue }
+            let dirName = String(parts[1])
+            guard let category = Self.englishCategoryMap[dirName] else { continue }
             guard !name.isEmpty, seen.insert(path).inserted else { continue }
             out.append(HowToCookRecipe(name: name, category: category, path: path))
         }
