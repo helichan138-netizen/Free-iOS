@@ -293,6 +293,12 @@ final class AppStore: ObservableObject {
     @Published var mangaFullscreen = false
     @Published var gameFullscreen = false
 
+    // ---- 原生分区回落网页版 ----
+    /// 正在用 WebView 显示的原生分区（0 影视 / 1 漫画 / 2 小说 / 3 游戏）：
+    /// 解析失败点“用网页版打开”、或深链/继续看带明确地址时进这个模式；
+    /// 回主页或切回原生入口时清掉。
+    @Published var webModeSections: Set<Int> = []
+
     // ---- 原生播放 ----
     @Published var nativePlayerRequest: NativePlayerRequest?
 
@@ -327,6 +333,14 @@ final class AppStore: ObservableObject {
     let recommend = RecommendStore()
     /// 新闻分区状态（原生界面，头条/热榜/科技/国际内容都存在本地缓存）。
     let news = NewsStore()
+    /// 影视分区状态（原生界面，浏览/搜索/详情走 VideoStore 解析，播放走原生播放器或 WebView 兜底）。
+    let video = VideoStore()
+    /// 漫画分区状态（原生界面，浏览/详情/阅读器走 MangaStore 解析）。
+    let manga = MangaStore()
+    /// 小说分区状态（原生界面，浏览/详情/阅读器走 NovelStore 解析）。
+    let novel = NovelStore()
+    /// 游戏分区状态（原生界面，游戏列表走 GameStore 解析，游戏本身走全屏 WebView）。
+    let game = GameStore()
 
     // ---- 内部状态 ----
     /// 加载失败标志（onPageFinished 里决定是否关错误页）。
@@ -441,6 +455,8 @@ final class AppStore: ObservableObject {
         default:
             let section = AppStore.section(forMode: mode)
             let def = sectionDefs[section]
+            // 原生模式：标题只显示分区名，不带源名（源在原生界面内部切换）。
+            if section <= 3 && !webModeSections.contains(section) { return def.label }
             let list = sources(for: section)
             let idx = currentSourceIndex(for: section, size: list.count)
             let name = list.isEmpty ? "" : list[idx].name
@@ -779,6 +795,8 @@ final class AppStore: ObservableObject {
         if isMainTab || mode == .food || mode == .learn { return }
         let section = AppStore.section(forMode: mode)
         guard section >= 0 && section <= 5 else { return }
+        // 原生模式的 0-3 分区：WebView 没在显示，存它的地址会写脏“上次页面”。
+        if section <= 3 && !webModeSections.contains(section) { return }
         saveSectionLastPage(
             section: section,
             url: webEngine.currentURL,
@@ -813,6 +831,22 @@ final class AppStore: ObservableObject {
         // 同样先停掉网页里可能在播的视频。
         if section == 6 || section == 7 {
             webEngine.pauseAllVideos()
+            return
+        }
+        // 原生网页分区（0-3）：有明确地址（深链/继续看/追更）走网页版，
+        // 否则走原生界面（不碰 WebView，只停掉可能在播的视频）。
+        if section <= 3 {
+            if urlOverride != nil || restoreLastPage {
+                let url = urlOverride ?? sectionLastURL[section] ?? currentSourceURL(for: section)
+                guard !url.isEmpty else { return }
+                let restoreY = (urlOverride == nil && restoreLastPage) ? (sectionLastScrollY[section] ?? 0) : 0
+                enterWebMode(section: section, url: url, restoreScrollY: restoreY)
+                return
+            }
+            webModeSections.remove(section)
+            webEngine.pauseAllVideos()
+            let homeURL = currentSourceURL(for: section)
+            if !homeURL.isEmpty { recordRecent(section: section, url: homeURL) }
             return
         }
         // 回分区页，恢复 WebView JS 定时器（进主导航页时 pauseTimers() 停掉了）。
@@ -900,6 +934,8 @@ final class AppStore: ObservableObject {
         webEngine.pauseAllVideos()
         webEngine.pauseTimers()
         mode = tabMode
+        // 回主导航页时清掉各分区的网页版标志，下次进分区默认走原生界面。
+        webModeSections.removeAll()
         hideSplash()
         if mangaFullscreen { exitMangaFullscreen() }
         if gameFullscreen { exitGameFullscreen() }
@@ -930,6 +966,73 @@ final class AppStore: ObservableObject {
         let url = currentSourceURL(for: section)
         recordRecent(section: section, url: url)
         loadSection(url)
+    }
+
+    // MARK: - 原生分区与网页版回落
+
+    /// 某原生分区进网页版（解析失败点“用网页版打开”、深链/继续看带明确地址）：
+    /// 记标志、切模式、在共享 WebView 里打开该地址。
+    func enterWebMode(section: Int, url: String, restoreScrollY: Int = 0) {
+        guard !url.isEmpty else { return }
+        webModeSections.insert(section)
+        mode = AppStore.mode(forSection: section)
+        hideAllPanels()
+        webEngine.resumeTimers()
+        recordRecent(section: section, url: url)
+        if !sameUrl(webEngine.currentURL, url) {
+            sectionLastURL[section] = url
+            loadSection(url, restoreScrollY: restoreScrollY)
+        }
+    }
+
+    /// 某原生分区退出网页版（回原生界面）。
+    func exitWebMode(section: Int) {
+        webModeSections.remove(section)
+    }
+
+    /// 影视点选集：先抽直链，有则开原生播放器，没有回落网页版播。
+    func playVideo(playURL: String, title: String) {
+        video.extractStreamURL(pageURL: playURL) { [weak self] stream in
+            guard let self = self else { return }
+            if let stream = stream, !stream.isEmpty {
+                self.nativePlayerRequest = NativePlayerRequest(
+                    streamURL: stream,
+                    pageURL: playURL,
+                    title: title,
+                    nextPageURL: nil,
+                    referer: playURL
+                )
+            } else {
+                self.enterWebMode(section: 0, url: playURL)
+            }
+        }
+    }
+
+    /// 游戏点按：游戏本身只能在 WebView 里跑，进网页版全屏开游戏。
+    func playGame(url: String, title: String) {
+        enterWebMode(section: 3, url: url)
+    }
+
+    /// 原生分区系统返回键：退内层（阅读器→详情→列表），退了一层返回 true。
+    func nativeGoBack(for section: Int) -> Bool {
+        switch section {
+        case 0: return video.goBack()
+        case 1: return manga.goBack()
+        case 2: return novel.goBack()
+        case 3: return game.goBack()
+        default: return false
+        }
+    }
+
+    /// 原生分区是否还有内层可退（左滑返回预判用）。
+    func nativeCanGoBack(for section: Int) -> Bool {
+        switch section {
+        case 0: return video.canGoBack
+        case 1: return manga.canGoBack
+        case 2: return novel.canGoBack
+        case 3: return game.canGoBack
+        default: return false
+        }
     }
 
     // MARK: - 返回键（照 onBackPressed 的顺序）
@@ -980,6 +1083,19 @@ final class AppStore: ObservableObject {
             showHome()
             return
         }
+        // 原生网页分区（影视/漫画/小说/游戏）：网页版先走 WebView 后退，
+        // 退完回原生界面；原生版先退内层（阅读器→详情→列表），退完回主页。
+        if mode == .movie || mode == .manga || mode == .novel || mode == .game {
+            let section = AppStore.section(forMode: mode)
+            if webModeSections.contains(section) {
+                if webEngine.goBack() { return }
+                exitWebMode(section: section)
+                return
+            }
+            if nativeGoBack(for: section) { return }
+            showHome()
+            return
+        }
         if mode != .home {
             if webEngine.goBack() { return }
             showHome()
@@ -1004,6 +1120,17 @@ final class AppStore: ObservableObject {
         // 收藏 / 历史 / 我的 / 美食 / 学习 / 吃瓜 / 精选 / 工具（列表页）：直接回主页，不碰 WebView。
         if mode == .favorites || mode == .history || mode == .mine
             || mode == .food || mode == .learn || mode == .news || mode == .recommend || mode == .tools {
+            return .home
+        }
+        // 原生网页分区：网页版能后退先网页后退，否则回原生界面；
+        // 原生版有内层可退时只关一层，否则回主页。
+        if mode == .movie || mode == .manga || mode == .novel || mode == .game {
+            let section = AppStore.section(forMode: mode)
+            if webModeSections.contains(section) {
+                if webEngine.canGoBack { return .webBack }
+                return .closeLayer
+            }
+            if nativeCanGoBack(for: section) { return .closeLayer }
             return .home
         }
         // 网页分区：能后退先网页后退，否则回主页。
@@ -1071,7 +1198,10 @@ final class AppStore: ObservableObject {
             // window.scrollTo 也滚不动内层，这种站就滚不回去。
             if !self.isMainTab {
                 let section = AppStore.section(forMode: self.mode)
-                if section >= 0 && section <= 5 {
+                // 原生模式的 0-3 分区：WebView 没在显示，不记它的页面。
+                let recordable = section >= 0 && section <= 5
+                    && (section > 3 || self.webModeSections.contains(section))
+                if recordable {
                     // 每打开一页就把地址 + 标题存到本地；滚动位置不记这里
                     //（刚加载完一般是 0），离开分区时再记。
                     self.saveSectionLastPage(section: section, url: url, title: title, scrollY: self.webEngine.scrollY, saveScroll: false)

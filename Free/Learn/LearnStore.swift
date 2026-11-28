@@ -237,10 +237,17 @@ final class LearnStore: ObservableObject {
     private var subtitleWorkingKey: String?
     private var loaded = false
 
-    static func dayString(_ date: Date = Date()) -> String {
+    /// yyyy-MM-dd 格式化器：DateFormatter 创建很贵（约毫秒级），dayString
+    /// 在 body 求值路径上被反复调（今日页、我的页每周 7 天），只建一次共用。
+    /// 所有调用都在主线程，共享是安全的。
+    private static let dayFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd"
-        return f.string(from: date)
+        return f
+    }()
+
+    static func dayString(_ date: Date = Date()) -> String {
+        dayFormatter.string(from: date)
     }
 
     private static func date(byAddingDays days: Int, to date: Date = Date()) -> Date {
@@ -352,6 +359,32 @@ final class LearnStore: ObservableObject {
     static func dailySentence() -> (en: String, zh: String) {
         let day = Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 1
         return DAILY_SENTENCES[(day - 1) % DAILY_SENTENCES.count]
+    }
+
+    /// 生词本列表：words 全量 5407 词按 unknownWords 过滤，WordTab 的 body
+    /// 每次求值都跑一次（播放时每 0.5 秒 tick 也会触发重算）；unknownWords
+    /// 不变时直接回缓存。words 只在启动时读一次、之后不变，所以只认 unknownWords。
+    private var unknownCacheSet: Set<String> = []
+    private var unknownCacheList: [LearnWord] = []
+    var unknownWordList: [LearnWord] {
+        if unknownCacheSet == unknownWords { return unknownCacheList }
+        unknownCacheSet = unknownWords
+        unknownCacheList = words.filter { unknownWords.contains($0.word) }
+        return unknownCacheList
+    }
+
+    /// 对话原文按句切分：PlayerCard 的 body 每 0.5 秒 tick 求值一次，
+    /// sentences 是全量扫 transcript 的计算属性，每次都重算很浪费；
+    /// 按 episode id + transcript 长度缓存（原文只会从空变成全文）。
+    private var sentencesCache: [String: [String]] = [:]
+    private var sentencesCacheLen: [String: Int] = [:]
+    func sentences(for episode: ListenEpisode) -> [String] {
+        let len = episode.transcript.count
+        if let cached = sentencesCache[episode.id], sentencesCacheLen[episode.id] == len { return cached }
+        let s = episode.sentences
+        sentencesCache[episode.id] = s
+        sentencesCacheLen[episode.id] = len
+        return s
     }
 
     var todayGoalDone: Bool {
@@ -1049,7 +1082,9 @@ final class LearnStore: ObservableObject {
             }
         }
         let d = item.duration.seconds
-        if d.isFinite && d > 0 { duration = d }
+        // duration 不变时别重复写 @Published：tick 每 0.5 秒跑一次，
+        // 每次赋值都会触发整页重算，哪怕值根本没变。
+        if d.isFinite && d > 0 && duration != d { duration = d }
         if item.status == .failed {
             isPlaying = false
             if audioError == nil {

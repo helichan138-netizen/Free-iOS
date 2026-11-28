@@ -13,7 +13,8 @@ struct FavoritesScreen: View {
                     mark: "◆", markColor: CYAN, title: "收藏", hint: "点一行直接打开",
                     watermark: "\(store.favorites.count)"
                 )
-                VStack(spacing: 0) {
+                // 收藏最多 50 条：LazyVStack 只建可见行，VStack 会一次全建出来。
+                LazyVStack(spacing: 0) {
                     if store.favorites.isEmpty {
                         Text("还没有收藏，进分区后在源下拉里点 ★ 收藏")
                             .font(.system(size: 14))
@@ -105,7 +106,8 @@ struct HistoryScreen: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 4)
                 }
-                VStack(spacing: 0) {
+                // 历史最多 20 条：同上，LazyVStack 只建可见行。
+                LazyVStack(spacing: 0) {
                     if store.recent.isEmpty {
                         // 空状态提示框（带边框 + ○ 标记）。
                         VStack(alignment: .leading, spacing: 0) {

@@ -6,7 +6,10 @@
 import SwiftUI
 
 /// 磁盘缓存：Caches/recommend-covers/<url hash>，内存里再挂一层 NSCache。
-private enum CoverImageCache {
+/// News 缩略图也走同一套（原来用裸 AsyncImage，行滚出滚回就重下）。
+/// 注意：fetch 的缓存命中在调用线程直接回（调用方都在主线程），
+/// 下载完成才切回主线程。
+enum CoverImageCache {
     static let memory = NSCache<NSString, UIImage>()
     static let dir: URL = {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
@@ -34,6 +37,32 @@ private enum CoverImageCache {
         if let data = image.jpegData(compressionQuality: 0.9) {
             try? data.write(to: f, options: .atomic)
         }
+    }
+
+    /// 取一张图：先读内存/磁盘缓存，没有就下载（带 UA，豆瓣带 Referer），
+    /// 下载完写缓存；命中缓存直接回图，下载失败回 nil。
+    static func fetch(urlString: String, completion: @escaping (UIImage?) -> Void) {
+        if let cached = load(urlString: urlString) {
+            completion(cached)
+            return
+        }
+        guard let url = URL(string: urlString) else { completion(nil); return }
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        // 豆瓣图床必须带 Referer，不然回 418；别的图床带了也无害。
+        if urlString.contains("doubanio.com") {
+            req.setValue("https://movie.douban.com/", forHTTPHeaderField: "Referer")
+        }
+        URLSession.shared.dataTask(with: req) { data, response, _ in
+            guard let data = data,
+                  let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let img = UIImage(data: data) else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            save(img, urlString: urlString)
+            DispatchQueue.main.async { completion(img) }
+        }.resume()
     }
 }
 
@@ -66,23 +95,8 @@ struct CachedCoverImage: View {
     }
 
     private func load() {
-        if let cached = CoverImageCache.load(urlString: urlString) {
-            image = cached
-            return
+        CoverImageCache.fetch(urlString: urlString) { img in
+            image = img
         }
-        guard let url = URL(string: urlString) else { return }
-        var req = URLRequest(url: url, timeoutInterval: 15)
-        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
-        // 豆瓣图床必须带 Referer，不然回 418；别的图床带了也无害。
-        if urlString.contains("doubanio.com") {
-            req.setValue("https://movie.douban.com/", forHTTPHeaderField: "Referer")
-        }
-        URLSession.shared.dataTask(with: req) { data, response, _ in
-            guard let data = data,
-                  let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-                  let img = UIImage(data: data) else { return }
-            CoverImageCache.save(img, urlString: urlString)
-            DispatchQueue.main.async { image = img }
-        }.resume()
     }
 }

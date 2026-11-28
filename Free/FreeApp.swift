@@ -554,11 +554,60 @@ struct ContentView: View {
             // 每日推荐分区：原生界面（电影 / 综艺 / 电视剧），由 Recommend 模块渲染。
             RecommendView(store: store.recommend, onHomeClick: { store.showHome() })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        default:
-            // 网页分区：分区栏 + 源面板 + 单个共享 WebView 由模块 B 的
-            // WebSectionView 渲染（不要自己定义它）。
-            WebSectionView(section: AppStore.section(forMode: store.mode), store: store)
+        case .movie:
+            // 影视：默认原生浏览/搜索/详情；解析失败或深链进网页版时用 WebSectionView。
+            if store.webModeSections.contains(0) {
+                WebSectionView(section: 0, store: store)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                VideoView(
+                    store: store.video,
+                    onHomeClick: { store.showHome() },
+                    onPlay: { playURL, title in store.playVideo(playURL: playURL, title: title) },
+                    onOpenWeb: { url in store.enterWebMode(section: 0, url: url) }
+                )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        case .manga:
+            // 漫画：默认原生浏览/详情/阅读器；解析失败或深链进网页版时用 WebSectionView。
+            if store.webModeSections.contains(1) {
+                WebSectionView(section: 1, store: store)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                MangaView(
+                    store: store.manga,
+                    onHomeClick: { store.showHome() },
+                    onOpenWeb: { url in store.enterWebMode(section: 1, url: url) }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        case .novel:
+            // 小说：默认原生浏览/详情/阅读器；解析失败或深链进网页版时用 WebSectionView。
+            if store.webModeSections.contains(2) {
+                WebSectionView(section: 2, store: store)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                NovelView(
+                    store: store.novel,
+                    onHomeClick: { store.showHome() },
+                    onOpenWeb: { url in store.enterWebMode(section: 2, url: url) }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        case .game:
+            // 游戏：默认原生游戏列表；点游戏或解析失败进网页版全屏跑游戏。
+            if store.webModeSections.contains(3) {
+                WebSectionView(section: 3, store: store)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                GameView(
+                    store: store.game,
+                    onHomeClick: { store.showHome() },
+                    onPlayGame: { url, title in store.playGame(url: url, title: title) },
+                    onOpenWeb: { url in store.enterWebMode(section: 3, url: url) }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
     }
 }

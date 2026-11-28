@@ -36,31 +36,6 @@ private func toolsString(_ dict: [String: Any], _ key: String) -> String {
     return ""
 }
 
-/// 字典里的值转整数：NSNumber / 数字字符串都认，解析失败回 fallback。
-private func toolsInt(_ dict: [String: Any], _ key: String, fallback: Int) -> Int {
-    if let n = dict[key] as? NSNumber { return n.intValue }
-    if let s = dict[key] as? String, let v = Int(s.trimmingCharacters(in: .whitespacesAndNewlines)) { return v }
-    return fallback
-}
-
-/// 字典里的值转 64 位整数（销量 righttitle 是数字字符串，如 "12345"）。
-private func toolsInt64(_ dict: [String: Any], _ key: String, fallback: Int64) -> Int64 {
-    if let n = dict[key] as? NSNumber { return n.int64Value }
-    if let s = dict[key] as? String, let v = Int64(s.trimmingCharacters(in: .whitespacesAndNewlines)) { return v }
-    return fallback
-}
-
-/// 销量格式化：>= 10000 显示“x.x万”（暮光 ua1.g 同款口径），其余原样。
-private func toolsFormatWan(_ value: Int64) -> String {
-    if value >= 10000 {
-        let v = Double(value) / 10000.0
-        if v.truncatingRemainder(dividingBy: 1) == 0 { return "\(Int(v))万" }
-        return String(format: "%.1f万", v)
-    }
-    return "\(value)"
-}
-
-
 // MARK: - 历史上的今天
 
 /// 一条历史事件：年份 + 标题 + 描述 + 标签。

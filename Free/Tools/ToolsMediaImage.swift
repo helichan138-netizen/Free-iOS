@@ -61,11 +61,6 @@ private func miRGBADoubles(hexString: String) -> (r: Double, g: Double, b: Doubl
     return (r, g, b, 1.0)
 }
 
-private func miColorFromHexString(_ s: String) -> Color? {
-    guard let c = miRGBADoubles(hexString: s) else { return nil }
-    return Color(red: c.r, green: c.g, blue: c.b, opacity: c.a)
-}
-
 /// 0~255 整数转 #RRGGBB。
 private func miHexString(r: Int, g: Int, b: Int) -> String {
     String(format: "#%02X%02X%02X", r, g, b)
@@ -297,26 +292,7 @@ private struct MiShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }
 
-/// 保存一张图到相册（addOnly 权限；回调回主线程：成功 / 失败原因）。
-private func miSaveImageToPhotos(_ image: UIImage, completion: @escaping (Bool, String?) -> Void) {
-    PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-        guard status == .authorized || status == .limited else {
-            DispatchQueue.main.async { completion(false, "没有相册权限，无法保存") }
-            return
-        }
-        PHPhotoLibrary.shared().performChanges({
-            PHAssetChangeRequest.creationRequestForAsset(from: image)
-        }) { success, error in
-            DispatchQueue.main.async {
-                if success {
-                    completion(true, nil)
-                } else {
-                    completion(false, error?.localizedDescription ?? "保存失败")
-                }
-            }
-        }
-    }
-}
+
 
 /// 工具页通用样式：深色卡片。
 private struct MiCard<Content: View>: View {

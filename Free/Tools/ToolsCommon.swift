@@ -1,8 +1,7 @@
 // ToolsCommon.swift —— 工具分区新工具共用的联网 helpers（internal，供新文件用）。
 // 注意：ToolsNetwork.swift 里已有一套同语义的 private helpers（toolsFetch /
-// toolsJsonObject / toolsString / toolsInt / toolsInt64 / toolsFormatWan），
-// 它们是 private，只能在那个文件内用；这里用 tool 前缀另起一套，避免重名冲突，
-// 也不要去动 ToolsNetwork.swift。
+// toolsJsonObject / toolsString），它们是 private，只能在那个文件内用；
+// 这里用 tool 前缀另起一套，避免重名冲突，也不要去动 ToolsNetwork.swift。
 // 联网范式与现有工具一致：15 秒超时 + iPhone UA，回调回主线程。
 import Foundation
 
@@ -51,9 +50,4 @@ func toolInt(_ dict: [String: Any], _ key: String, fallback: Int) -> Int {
     return fallback
 }
 
-/// 字典里的值转 64 位整数。
-func toolInt64(_ dict: [String: Any], _ key: String, fallback: Int64) -> Int64 {
-    if let n = dict[key] as? NSNumber { return n.int64Value }
-    if let s = dict[key] as? String, let v = Int64(s.trimmingCharacters(in: .whitespacesAndNewlines)) { return v }
-    return fallback
-}
+

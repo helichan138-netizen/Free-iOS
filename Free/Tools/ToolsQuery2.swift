@@ -62,19 +62,6 @@ private struct Q2FailedView: View {
     }
 }
 
-/// 卡片容器（与 ToolsNetwork 同款式）。
-private func q2Card<Content: View>(_ content: Content) -> some View {
-    content
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(14)
-    .background(CARD_BG)
-    .cornerRadius(12)
-    .overlay(
-        RoundedRectangle(cornerRadius: 12)
-        .stroke(BORDER, lineWidth: 1)
-    )
-}
-
 /// 数字加千分位逗号，最多 2 位小数（票房 salesInWan 用）。
 private func q2GroupedNumber(_ value: Double) -> String {
     let formatter = NumberFormatter()

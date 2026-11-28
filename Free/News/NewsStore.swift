@@ -146,15 +146,24 @@ private final class NewsRssParser: NSObject, XMLParserDelegate {
 
     /// pubDate 是 RFC 822（如 Fri, 20 Nov 2026 00:13:45 +0800）：显示成 MM-dd HH:mm，
     /// 同时留时间戳给头条合并排序用；解析失败就原样显示、时间戳记 0。
-    static func formatPubDate(_ raw: String) -> (String, TimeInterval) {
-        guard !raw.isEmpty else { return ("", 0) }
+    /// DateFormatter 创建很贵（约毫秒级），原来每条新闻都新建两个，
+    /// 头条三源并行能到上百条；只建一次共用（解析都在主线程跑，共享安全）。
+    private static let rssInputFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
-        if let date = f.date(from: raw) {
-            let out = DateFormatter()
-            out.dateFormat = "MM-dd HH:mm"
-            return (out.string(from: date), date.timeIntervalSince1970)
+        return f
+    }()
+    private static let rssOutputFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MM-dd HH:mm"
+        return f
+    }()
+
+    static func formatPubDate(_ raw: String) -> (String, TimeInterval) {
+        guard !raw.isEmpty else { return ("", 0) }
+        if let date = rssInputFormatter.date(from: raw) {
+            return (rssOutputFormatter.string(from: date), date.timeIntervalSince1970)
         }
         return (raw, 0)
     }

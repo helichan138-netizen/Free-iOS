@@ -257,7 +257,7 @@ private struct WordTab: View {
     private var list: [LearnWord] {
         switch store.wordMode {
         case 1: return store.reviewQueue
-        case 2: return store.words.filter { store.unknownWords.contains($0.word) }
+        case 2: return store.unknownWordList
         default: return store.todayQueue
         }
     }
@@ -319,8 +319,9 @@ private struct WordTab: View {
 
             if store.wordMode == 2 {
                 // 生词本：列表，点开看详情。
+                // LazyVStack：生词本可能几百条，VStack 会一次全建出来。
                 ScrollView {
-                    VStack(spacing: 10) {
+                    LazyVStack(spacing: 10) {
                         if list.isEmpty {
                             Text("生词本还是空的\n背词时点“不认识”，词会自动进来")
                                 .font(.system(size: 15))
@@ -776,8 +777,9 @@ private struct ListeningTab: View {
                     .foregroundColor(SUBTITLE)
                     .padding(.top, 30)
             } else {
+                // 新概念课列表：每册约 70 课，VStack 一次全建出来会掉帧，改懒加载。
                 ScrollView {
-                    VStack(spacing: 0) {
+                    LazyVStack(spacing: 0) {
                         ForEach(store.nceLessons) { lesson in
                             Button { store.playNceLesson(lesson) } label: {
                                 HStack(alignment: .top, spacing: 10) {
@@ -831,6 +833,9 @@ private struct PlayerCard: View {
     private let rates = [0.5, 0.75, 1.0, 1.25, 1.5]
 
     var body: some View {
+        // 对话句子走 store 的缓存：episode.sentences 是全量扫 transcript 的
+        // 计算属性，body 每 0.5 秒 tick 求值一次时每次都重算。
+        let sentences = store.sentences(for: episode)
     VStack(alignment: .leading, spacing: 10) {
         Text(episode.title)
             .font(.system(size: 15, weight: .semibold))
@@ -931,8 +936,12 @@ private struct PlayerCard: View {
                 Text("点句子跳到那句开头（课本原文 + 译文，时间精确）")
                     .font(.system(size: 12))
                     .foregroundColor(SUBTITLE)
+                // currentSubtitleIndex 是线性扫分段的计算属性：原来在 ForEach
+                // 每行里各调一次（行数×段数），提到外面一次算好再比。
+                // LazyVStack：字幕几十行，一次全建出来会掉帧。
+                let currentIdx = store.currentSubtitleIndex
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
+                    LazyVStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(store.subtitleSegments.enumerated()), id: \.offset) { idx, seg in
                             Button {
                                 store.seekToSubtitle(idx)
@@ -955,7 +964,7 @@ private struct PlayerCard: View {
                                 }
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 6)
-                                .background(store.currentSubtitleIndex == idx ? LEARN_ACCENT.opacity(0.18) : Color.clear)
+                                .background(currentIdx == idx ? LEARN_ACCENT.opacity(0.18) : Color.clear)
                                 .cornerRadius(8)
                             }
                         }
@@ -964,15 +973,15 @@ private struct PlayerCard: View {
                 // 固定高度：maxHeight 会让 ScrollView 在这层嵌套布局里缩到 0，
                 // 字幕明明生成了却看不见（用户 01:15 截图）。定高后一定看得见、可滚。
                 .frame(height: 280)
-            } else if !episode.sentences.isEmpty {
+            } else if !sentences.isEmpty {
                 Text("对话原文：点句子跳到大概位置（对话没有逐句时间戳，只能按比例估算）")
                     .font(.system(size: 12))
                     .foregroundColor(SUBTITLE)
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(Array(episode.sentences.enumerated()), id: \.offset) { idx, s in
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(sentences.enumerated()), id: \.offset) { idx, s in
                             Button {
-                                store.seekToSentence(idx, total: episode.sentences.count)
+                                store.seekToSentence(idx, total: sentences.count)
                             } label: {
                                 Text(s)
                                     .font(.system(size: 14))
@@ -1053,8 +1062,9 @@ private struct EslTab: View {
                     .foregroundColor(SUBTITLE)
                     .padding(.top, 30)
             } else {
+                // ESL 课列表：每级 57–73 课，VStack 一次全建出来会掉帧，改懒加载。
                 ScrollView {
-                    VStack(spacing: 0) {
+                    LazyVStack(spacing: 0) {
                         ForEach(store.eslLessons) { lesson in
                             Button { store.playEslLesson(lesson) } label: {
                                 HStack(alignment: .top, spacing: 10) {
@@ -1100,11 +1110,17 @@ private struct MyTab: View {
         (0..<7).map { Calendar.current.date(byAdding: .day, value: -6 + $0, to: Date()) ?? Date() }
     }
 
-    private func weekdayString(_ date: Date) -> String {
+    /// 星期几格式化器：DateFormatter 创建很贵，MyTab 的 body 每次求值
+    /// 都调 7 次 weekdayString，每次都新建一个；只建一次共用。
+    private static let weekdayFormatter: DateFormatter = {
         let f = DateFormatter()
         f.locale = Locale(identifier: "zh_CN")
         f.dateFormat = "EE"
-        return f.string(from: date)
+        return f
+    }()
+
+    private func weekdayString(_ date: Date) -> String {
+        Self.weekdayFormatter.string(from: date)
     }
 
     var body: some View {

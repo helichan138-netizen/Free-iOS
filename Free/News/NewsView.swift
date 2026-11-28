@@ -223,20 +223,17 @@ struct NewsView: View {
 /// 至少每行前面有个视觉锚点，列表不再是一溜纯文字。
 private struct NewsThumbnail: View {
     let item: NewsItem
+    /// 走统一磁盘缓存（CoverImageCache，推荐封面同一套）：原来是裸
+    /// AsyncImage，行滚出滚回就重下一次图；现在第二次打开直接读缓存。
+    /// 没图或下载失败时仍显示来源色块，视觉不变。
+    @State private var image: UIImage?
 
     var body: some View {
         Group {
-            if let urlString = item.imageUrl, let url = URL(string: urlString) {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().scaledToFill()
-                    case .failure, .empty:
-                        sourceTile
-                    @unknown default:
-                        sourceTile
-                    }
-                }
+            if let image = image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
             } else {
                 sourceTile
             }
@@ -244,6 +241,12 @@ private struct NewsThumbnail: View {
         .frame(width: 72, height: 72)
         .cornerRadius(10)
         .clipped()
+        .onAppear {
+            guard image == nil, let urlString = item.imageUrl, !urlString.isEmpty else { return }
+            CoverImageCache.fetch(urlString: urlString) { img in
+                image = img
+            }
+        }
     }
 
     /// 来源色块：来源首字白字粗体，底色按来源区分。

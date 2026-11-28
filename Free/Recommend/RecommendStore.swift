@@ -155,11 +155,16 @@ final class RecommendStore: ObservableObject {
 
     /// 当天日期 key（yyyyMMdd，本地时区）：缓存按天存，新的一天 key 不同，
     /// 昨天的列表自然失效；当天内重复打开读同一天缓存。
-    private static func todayKey() -> String {
+    /// DateFormatter 只建一次共用（每次调 todayKey 都新建一个很浪费）。
+    private static let todayKeyFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyyMMdd"
         f.locale = Locale(identifier: "en_US_POSIX")
-        return f.string(from: Date())
+        return f
+    }()
+
+    private static func todayKey() -> String {
+        todayKeyFormatter.string(from: Date())
     }
 
     private func cacheKey(for tab: Int) -> String { "recommend_cache_\(tab)_\(Self.todayKey())" }
@@ -602,22 +607,57 @@ final class RecommendStore: ObservableObject {
         }
     }
 
+    /// 简介补全的写回合并：12 条详情陆续回来时，原来每条都 setItems 触发一次
+    /// 整表 @Published 重算（还连带一次 UserDefaults 写缓存）；先攒进
+    /// pendingDetails，0.4 秒内只 flush 一次（按 tab 各写一次）。
+    /// 注意：applyMovieDetail 是从网络回调（后台线程）进来的，pendingDetails
+    /// 的读写必须先切回主线程再做，和原来一样。
+    private var pendingDetails: [String: (detail: MovieDetail, tab: Int)] = [:]
+    private var detailFlushScheduled = false
+
     /// 电影详情写回：四行结构化字段 + synopsis 同步写 plot（老缓存/
     /// 跳过逻辑仍认 synopsis，电影行版式只读四个结构化字段）。
     private func applyMovieDetail(_ detail: MovieDetail, forItemId id: String, tab: Int) {
         guard detail.plot != nil || detail.releaseLine != nil || detail.castLine != nil || detail.directorLine != nil else { return }
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            var list = self.items(for: tab)
-            guard let idx = list.firstIndex(where: { $0.id == id }) else { return }
-            list[idx].plot = detail.plot
-            list[idx].releaseLine = detail.releaseLine
-            list[idx].castLine = detail.castLine
-            list[idx].directorLine = detail.directorLine
-            // synopsis 同步写 plot，供跳过逻辑和非电影版式兜底。
-            if let plot = detail.plot { list[idx].synopsis = plot }
-            self.setItems(list, for: tab)
-            self.saveCache(list, for: tab)
+            if let old = self.pendingDetails[id] {
+                var merged = old.detail
+                if let v = detail.plot { merged.plot = v }
+                if let v = detail.releaseLine { merged.releaseLine = v }
+                if let v = detail.castLine { merged.castLine = v }
+                if let v = detail.directorLine { merged.directorLine = v }
+                self.pendingDetails[id] = (merged, tab)
+            } else {
+                self.pendingDetails[id] = (detail, tab)
+            }
+            guard !self.detailFlushScheduled else { return }
+            self.detailFlushScheduled = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                guard let self = self else { return }
+                self.detailFlushScheduled = false
+                let pending = self.pendingDetails
+                self.pendingDetails = [:]
+                var tabs = Set<Int>()
+                for (_, v) in pending { tabs.insert(v.tab) }
+                for t in tabs {
+                    var list = self.items(for: t)
+                    var changed = false
+                    for (id, v) in pending where v.tab == t {
+                        guard let idx = list.firstIndex(where: { $0.id == id }) else { continue }
+                        // synopsis 同步写 plot，供跳过逻辑和非电影版式兜底。
+                        if let plot = v.detail.plot { list[idx].plot = plot; list[idx].synopsis = plot }
+                        if let line = v.detail.releaseLine { list[idx].releaseLine = line }
+                        if let line = v.detail.castLine { list[idx].castLine = line }
+                        if let line = v.detail.directorLine { list[idx].directorLine = line }
+                        changed = true
+                    }
+                    if changed {
+                        self.setItems(list, for: t)
+                        self.saveCache(list, for: t)
+                    }
+                }
+            }
         }
     }
 
