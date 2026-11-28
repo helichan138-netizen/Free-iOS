@@ -151,7 +151,13 @@ struct ToolsHubView: View {
     }
 
     private func toolCard(_ tool: ToolID) -> some View {
-        Button(action: { store.selectedTool = tool }) {
+        Button(action: {
+            // 左滑误触：工具列表左滑回主页时，抬手可能误触卡片进详情
+            //（和 2026-11-29 游戏/吃瓜误触同根因；UIKit 触摸取消拦不住
+            // 抬手时触发的点按）。左滑后 0.5 秒内忽略点按。
+            if EdgeSwipeTapGuard.suppressed { return }
+            store.selectedTool = tool
+        }) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(tool.title)
                     .font(.system(size: 15, weight: .medium))
