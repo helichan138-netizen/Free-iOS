@@ -399,8 +399,8 @@ struct NovelView: View {
     private func detailView(book: NovelBook) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                detailHeader(book)
-                chapterToolbar(book)
+                detailHeader(book: book)
+                chapterToolbar(book: book)
                 if store.detailLoading && store.detailChapters.isEmpty {
                     ProgressView()
                         .progressViewStyle(CircularProgressViewStyle(tint: NOVEL_ACCENT))
@@ -464,8 +464,8 @@ struct NovelView: View {
                     .lineLimit(4)
             }
             HStack(spacing: 10) {
-                Button(action: { continueReading(book) }) {
-                    Text(continueReadingLabel(book))
+                Button(action: { continueReading(book: book) }) {
+                    Text(continueReadingLabel(book: book))
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(Color(hex: 0xFF05060F))
                         .padding(.horizontal, 20)
