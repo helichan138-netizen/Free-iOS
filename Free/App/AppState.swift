@@ -89,7 +89,7 @@ let sectionDefs: [SectionDef] = [
         urls: [
             "https://www.owlook.com.cn/",
             "https://www.xs8.cn/",
-            "http://8biquge.com/",
+            "https://www.bqquge.com/",
             "https://shu9999.com/",
         ]
     ),
@@ -1569,12 +1569,12 @@ final class AppStore: ObservableObject {
         return isVideoHost(host)
     }
 
-    /// 小说 host：owlook、言情小说（xs8）、笔趣阁1（8biquge）。
+    /// 小说 host：owlook、言情小说（xs8）、笔趣阁1（bqquge）。
     func isNovelHost(_ host: String) -> Bool {
         let h = host.lowercased()
         if hostMatches(h, "www.owlook.com.cn") { return true }
         if hostMatches(h, "xs8.cn") { return true }
-        if hostMatches(h, "8biquge.com") { return true }
+        if hostMatches(h, "bqquge.com") { return true }
         if hostMatches(h, "shu9999.com") { return true }
         return matchesCustom(host: h, prefix: "novel")
     }
