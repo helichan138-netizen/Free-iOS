@@ -1,7 +1,6 @@
-// NovelStore.swift —— 小说分区原生数据层（owlook小说 / 言情小说 xs8.cn；笔趣阁走网页版）。
-// 原笔趣阁1 bqquge.com 2026-11-30 用户实测用不了，已删；笔趣阁（shu9999.com）与安卓版同款走网页版，
-// 不做原生解析。原来的笔趣阁源（8tsw.com）2026-11-29 已删（用户定：原生用不了就删）。
-// 两个原生源都是服务端渲染 HTML、UTF-8、无登录、无 Cloudflare、无 JS 验证。
+// NovelStore.swift —— 小说分区原生数据层（owlook小说 / 言情小说 xs8.cn / 笔趣阁1 bqquge.com；笔趣阁 shu9999.com 走网页版）。
+// 原来的笔趣阁源（8tsw.com）2026-11-29 已删（用户定：原生用不了就删）。
+// 三个原生源都是服务端渲染 HTML、UTF-8、无登录、无 Cloudflare、无 JS 验证。
 // owlook：搜索 /search?wd=<关键词> →.result_item（“源名--书名--作者” + 源站 host）；
 // 章节列表 /chapter?url=<源书URL>&novels_name=<书名> → 隐藏 input #content_url/#url/#novels_name，
 // 章节在 <dd><a href="<相对路径>"> 里；正文 /owllook_content?url=<源站host+相对路径>&name=<章名>&chapter_url=<书URL>&novels_name=<书名>，
@@ -29,7 +28,7 @@ struct NovelBook: Identifiable, Codable, Equatable {
     var chapterCount: Int?
     /// 详情页地址（言情小说详情页；owlook 为章节列表页）。
     var detailURL: String
-    /// 0 owlook小说 / 1 言情小说（xs8） / 2 笔趣阁（shu9999，网页版）。
+    /// 0 owlook小说 / 1 言情小说（xs8） / 2 笔趣阁1（bqquge，原生） / 3 笔趣阁（shu9999，网页版）。
     var source: Int
     var intro: String?
     /// 点击量文案（如“6202202次”），没有就是 nil。
@@ -63,14 +62,16 @@ private let novelQueryValueAllowed: CharacterSet = {
 
 final class NovelStore: ObservableObject {
     static let sourceNames = ["owlook小说", "言情小说", "笔趣阁1", "笔趣阁"]
-    /// 笔趣阁（shu9999.com）：与安卓版同款，走网页版直接看站（不做原生解析）。
+    /// owlook小说（owlook.com.cn）：服务端渲染 HTML、UTF-8、无登录、无 Cloudflare。
     static let owlookHost = "https://www.owlook.com.cn"
     /// 言情小说（xs8.cn）：阅文/起点女生频道为主，现代言情强；服务端渲染 HTML、UTF-8、无登录、无 Cloudflare。
     static let xs8Host = "https://www.xs8.cn"
+    /// 笔趣阁1（bqquge.com）：通用笔趣阁；服务端渲染 HTML、UTF-8、无登录、无 Cloudflare。
+    static let bqqugeHost = "https://www.bqquge.com"
     /// iPhone UA（和 RecommendStore 同款；两个站都认这个）。
     static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1"
 
-    /// 0 owlook小说 / 1 言情小说 / 2 笔趣阁（shu9999，网页版），存 UserDefaults（novel_source）。
+    /// 0 owlook小说 / 1 言情小说 / 2 笔趣阁1（bqquge，原生）/ 3 笔趣阁（shu9999，网页版），存 UserDefaults（novel_source）。
     @Published var selectedSource: Int = UserDefaults.standard.integer(forKey: "novel_source")
 
     init() {
@@ -236,11 +237,33 @@ final class NovelStore: ObservableObject {
         searchLoading = true
         searchError = nil
         searchResults = []
-        // 笔趣阁（源 2，shu9999）走网页版，不做原生搜索：迁移后仍可能停在源 2 上，
-        // 直接给提示，别让搜索一直转圈。
+        // 笔趣阁1（源 2，bqquge）：GET /so/{UTF-8 编码关键词}。
         if selectedSource == 2 {
-            searchLoading = false
-            searchError = "笔趣阁请用网页版打开"
+            guard let encoded = q.addingPercentEncoding(withAllowedCharacters: novelQueryValueAllowed) else {
+                searchLoading = false
+                searchError = "关键词编码失败"
+                return
+            }
+            let url = Self.bqqugeHost + "/so/" + encoded
+            getText(url) { [weak self] html, _ in
+                guard let self = self else { return }
+                DispatchQueue.main.async {
+                    guard self.isSearching && self.searchQuery == q else { return }
+                    self.searchLoading = false
+                    guard let html = html else {
+                        AppLog.log("小说搜索失败 source=笔趣阁1 q=\(q)")
+                        self.searchError = "搜索失败，点一下重试"
+                        return
+                    }
+                    let books = Self.parseBqqugeSearch(html)
+                    if books.isEmpty {
+                        AppLog.log("小说搜索无结果 source=笔趣阁1 q=\(q)")
+                        self.searchError = "没搜到“\(q)”"
+                    } else {
+                        self.searchResults = books
+                    }
+                }
+            }
             return
         }
         if selectedSource == 0 {
@@ -384,8 +407,45 @@ final class NovelStore: ObservableObject {
                     }
                 }
             }
+        } else if book.source == 2 {
+            // 笔趣阁1（bqquge）：详情页一次拉完书信息（<title>）+ 章节列表（<div id="list">，1563 章正序全给）。
+            getText(book.detailURL) { [weak self] html, _ in
+                guard let self = self else { return }
+                guard let html = html else {
+                    DispatchQueue.main.async {
+                        guard self.selectedBook?.id == book.id else { return }
+                        self.detailLoading = false
+                        if self.detailChapters.isEmpty { self.detailError = "详情加载失败，点一下重试"}
+                    }
+                    return
+                }
+                let (parsedBook, chapters) = Self.parseBqqugeDetail(html, detailURL: book.detailURL, book: book)
+                DispatchQueue.main.async {
+                    guard self.selectedBook?.id == book.id else { return }
+                    self.detailLoading = false
+                    if let updated = parsedBook {
+                        // 只合并字段，不换 id：id 是进度/缓存的 key，必须稳定。
+                        if var current = self.selectedBook, current.id == book.id {
+                            current.intro = updated.intro
+                            current.latestChapter = updated.latestChapter ?? current.latestChapter
+                            current.chapterCount = updated.chapterCount ?? current.chapterCount
+                            current.hot = updated.hot ?? current.hot
+                            current.coverURL = updated.coverURL ?? current.coverURL
+                            if !updated.author.isEmpty { current.author = updated.author }
+                            current.category = updated.category ?? current.category
+                            self.selectedBook = current
+                        }
+                    }
+                    if chapters.isEmpty {
+                        if self.detailChapters.isEmpty { self.detailError = "章节列表解析失败，可能是站点改版了"}
+                    } else {
+                        self.detailChapters = chapters
+                        self.saveChapterCache(bookId: book.id, chapters: chapters)
+                    }
+                }
+            }
         } else {
-            // 笔趣阁（源 2，shu9999）走网页版；旧收藏/历史里 source==2 的书也到这里，
+            // 笔趣阁（源 3，shu9999）走网页版；旧收藏/历史里 source==3 的书也到这里，
             // 给明确报错而不是一直转圈。
             DispatchQueue.main.async {
                 guard self.selectedBook?.id == book.id else { return }
