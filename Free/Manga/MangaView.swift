@@ -364,6 +364,9 @@ struct MangaView: View {
                         if index == 0 {
                             // MyComic 不走原生：Cloudflare 拦死，直接显示网页版。
                             onOpenWeb?("https://mycomic.com/")
+                        } else if index == 2 {
+                            // 漫本跟安卓版同款：直接显示网页版，站内搜索用站自己的搜索框。
+                            onOpenWeb?("https://www.manben.com/")
                         } else {
                             store.selectSource(index)
                         }
@@ -427,8 +430,9 @@ struct MangaView: View {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         if store.selectedSource == 2 {
+            // 漫本站自己的搜索地址格式（站内搜索框提交的地址）。
             let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
-            onOpenWeb?("https://www.manben.com/search/?keyword=\(encoded)")
+            onOpenWeb?("https://www.manben.com/search?title=\(encoded)&language=1")
         } else {
             store.search(keyword: q)
         }
