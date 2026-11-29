@@ -14,6 +14,8 @@ struct NovelView: View {
     /// 解析失败时“用网页版打开”走 App 内 WebView（父代理接线，不传则只显示 Safari）。
     let onOpenWeb: ((String) -> Void)?
     @Environment(\.openURL) private var openURL
+    /// 搜索框焦点：提交搜索后收起键盘（输入框缩回）。
+    @FocusState private var searchFocused: Bool
 
     init(store: NovelStore, onHomeClick: @escaping () -> Void, onOpenWeb: ((String) -> Void)? = nil) {
         self.store = store
@@ -138,7 +140,8 @@ struct NovelView: View {
                 TextField("搜书名，如：斗破苍穹", text: $store.searchQuery)
                     .foregroundColor(TEXT)
                     .submitLabel(.search)
-                    .onSubmit { store.search(store.searchQuery) }
+                    .focused($searchFocused)
+                    .onSubmit { searchFocused = false; store.search(store.searchQuery) }
                 if !store.searchQuery.isEmpty {
                     Button(action: { store.searchQuery = "" }) {
                         Image(systemName: "xmark.circle.fill")
@@ -159,7 +162,7 @@ struct NovelView: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                Button(action: { store.search(store.searchQuery) }) {
+                Button(action: { searchFocused = false; store.search(store.searchQuery) }) {
                     Text("搜索")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(Color(hex: 0xFF05060F))
