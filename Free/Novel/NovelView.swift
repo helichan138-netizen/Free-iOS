@@ -113,11 +113,18 @@ struct NovelView: View {
         }
     }
 
-    /// 源切换：笔趣阁 / owlook小说 / 言情小说 / 笔趣阁1（选中态用小说薄荷色）。
+    /// 源切换：owlook小说 / 言情小说 / 笔趣阁1 / 笔趣阁（选中态用小说薄荷色）。
+    /// 笔趣阁（index 3，shu9999.com）与安卓版同款：直接显示网页版，不走原生解析。
     private var sourceSwitch: some View {
         HStack(spacing: 8) {
             ForEach(0..<NovelStore.sourceNames.count, id: \.self) { i in
-                Button(action: { store.selectSource(i) }) {
+                Button(action: {
+                    if i == 3 {
+                        onOpenWeb?("https://shu9999.com/")
+                    } else {
+                        store.selectSource(i)
+                    }
+                }) {
                     Text(NovelStore.sourceNames[i])
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(store.selectedSource == i ? Color(hex: 0xFF05060F) : TEXT)

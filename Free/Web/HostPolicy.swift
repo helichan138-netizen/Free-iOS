@@ -125,6 +125,7 @@ enum HostPolicy {
         if hostMatches(host, "www.owlook.com.cn") { return true }
         if hostMatches(host, "xs8.cn") { return true }
         if hostMatches(host, "8biquge.com") { return true }
+        if hostMatches(host, "shu9999.com") { return true }
         return matchesCustom(host, prefix: "novel")
     }
 

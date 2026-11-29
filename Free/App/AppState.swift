@@ -85,11 +85,12 @@ let sectionDefs: [SectionDef] = [
     SectionDef(
         prefix: "novel", label: "小说", selectorLabel: "小说源",
         keepOneToast: "至少保留一个小说源", addLabel: "＋ 添加源",
-        names: ["owlook小说", "言情小说", "笔趣阁1"],
+        names: ["owlook小说", "言情小说", "笔趣阁1", "笔趣阁"],
         urls: [
             "https://www.owlook.com.cn/",
             "https://www.xs8.cn/",
             "http://8biquge.com/",
+            "https://shu9999.com/",
         ]
     ),
     SectionDef(
@@ -990,6 +991,9 @@ final class AppStore: ObservableObject {
         hideAllPanels()
         webEngine.resumeTimers()
         recordRecent(section: section, url: url)
+        // 同步源指示器：按打开的地址算出所属源，否则指示器还停在旧源上
+        //（漫本搜索开网页版时指示器仍显示 MyComic 的根因）。
+        currentIndex[section] = findSourceIndex(section: section, url: url)
         if !sameUrl(webEngine.currentURL, url) {
             sectionLastURL[section] = url
             loadSection(url, restoreScrollY: restoreScrollY)
@@ -1571,6 +1575,7 @@ final class AppStore: ObservableObject {
         if hostMatches(h, "www.owlook.com.cn") { return true }
         if hostMatches(h, "xs8.cn") { return true }
         if hostMatches(h, "8biquge.com") { return true }
+        if hostMatches(h, "shu9999.com") { return true }
         return matchesCustom(host: h, prefix: "novel")
     }
 

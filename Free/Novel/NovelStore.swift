@@ -62,7 +62,8 @@ private let novelQueryValueAllowed: CharacterSet = {
 }()
 
 final class NovelStore: ObservableObject {
-    static let sourceNames = ["owlook小说", "言情小说", "笔趣阁1"]
+    static let sourceNames = ["owlook小说", "言情小说", "笔趣阁1", "笔趣阁"]
+    /// 笔趣阁（shu9999.com）：与安卓版同款，走网页版直接看站（不做原生解析）。
     static let owlookHost = "https://www.owlook.com.cn"
     /// 言情小说（xs8.cn）：阅文/起点女生频道为主，现代言情强；服务端渲染 HTML、UTF-8、无登录、无 Cloudflare。
     static let xs8Host = "https://www.xs8.cn"
