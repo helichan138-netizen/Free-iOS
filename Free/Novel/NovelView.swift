@@ -179,8 +179,6 @@ struct NovelView: View {
                 if store.isSearching {
                     searchContent
                 } else if store.selectedSource == 0 {
-                    shu9999HomeContent
-                } else if store.selectedSource == 1 {
                     owlookHomeContent
                 } else {
                     searchOnlyHomeContent
@@ -204,32 +202,6 @@ struct NovelView: View {
             } else {
                 ForEach(store.searchResults) { book in
                     bookRow(book)
-                }
-            }
-        }
-    }
-
-    /// 笔趣阁首页：最近更新书单（分类 + 书名 + 最新章节）。
-    private var shu9999HomeContent: some View {
-        Group {
-            if store.homeLoading && store.homeBooks.isEmpty {
-                skeletonView
-            } else if let err = store.homeError, store.homeBooks.isEmpty {
-                errorView(message: err, retry: { store.refresh() }, safariURL: NovelStore.shu9999Host)
-            } else {
-                HStack {
-                    Text("最近更新")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundColor(TEXT)
-                    Spacer()
-                }
-                ForEach(store.homeBooks) { book in
-                    bookRow(book)
-                }
-                if store.homeLoading {
-                    ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: NOVEL_ACCENT))
-                        .padding(.top, 8)
                 }
             }
         }

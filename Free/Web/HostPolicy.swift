@@ -119,11 +119,9 @@ enum HostPolicy {
         return isVideoHost(host)
     }
 
-    /// 小说：笔趣阁、owlook、言情小说（xs8）、笔趣阁1（8biquge）。
+    /// 小说：owlook、言情小说（xs8）、笔趣阁1（8biquge）。
     static func isNovelHost(_ host: String?) -> Bool {
         guard let host = host else { return false }
-        if hostMatches(host, "www.8tsw.com") { return true }
-        if hostMatches(host, "shu9999.com") { return true }
         if hostMatches(host, "www.owlook.com.cn") { return true }
         if hostMatches(host, "xs8.cn") { return true }
         if hostMatches(host, "8biquge.com") { return true }

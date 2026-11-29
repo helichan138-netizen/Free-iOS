@@ -85,9 +85,8 @@ let sectionDefs: [SectionDef] = [
     SectionDef(
         prefix: "novel", label: "小说", selectorLabel: "小说源",
         keepOneToast: "至少保留一个小说源", addLabel: "＋ 添加源",
-        names: ["笔趣阁", "owlook小说", "言情小说", "笔趣阁1"],
+        names: ["owlook小说", "言情小说", "笔趣阁1"],
         urls: [
-            "https://www.8tsw.com/",
             "https://www.owlook.com.cn/",
             "https://www.xs8.cn/",
             "http://8biquge.com/",
@@ -1566,11 +1565,9 @@ final class AppStore: ObservableObject {
         return isVideoHost(host)
     }
 
-    /// 小说 host：笔趣阁、owlook、言情小说（xs8）、笔趣阁1（8biquge）。
+    /// 小说 host：owlook、言情小说（xs8）、笔趣阁1（8biquge）。
     func isNovelHost(_ host: String) -> Bool {
         let h = host.lowercased()
-        if hostMatches(h, "www.8tsw.com") { return true }
-        if hostMatches(h, "shu9999.com") { return true }
         if hostMatches(h, "www.owlook.com.cn") { return true }
         if hostMatches(h, "xs8.cn") { return true }
         if hostMatches(h, "8biquge.com") { return true }
