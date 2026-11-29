@@ -119,7 +119,11 @@ struct NovelView: View {
         HStack(spacing: 8) {
             ForEach(0..<NovelStore.sourceNames.count, id: \.self) { i in
                 Button(action: {
-                    if i == 3 {
+                    if i == 0 {
+                        // owlook 跟安卓版同款：直接显示网页版。iPhone 分流代理拦了原生请求（URLSession 连不上），
+                        // 但网页版（WKWebView）走另一条网络路径，有机会打开，跟 shu9999 一个道理。
+                        onOpenWeb?("https://www.owlook.com.cn/")
+                    } else if i == 3 {
                         onOpenWeb?("https://shu9999.com/")
                     } else {
                         store.selectSource(i)
