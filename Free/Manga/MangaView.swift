@@ -2,7 +2,7 @@
 // 三层：首页网格（源切换 + 搜索）→ 详情（章节列表）→ 原生图片阅读器。
 // 图片不用 AsyncImage：Komiic 图要带 X-Image-Ticket 请求头，漫本图要带
 // Referer，所以走自带的 MangaRemoteImage（URLSession + 内存/磁盘缓存）。
-// Kindle漫画是下载站：详情页只给下载说明 + Safari 入口，没有章节列表。
+// MyComic 点源直接进网页版（2026-11-29）；漫本搜索也走网页版；Kindle漫画已删。
 import SwiftUI
 
 private let MANGA_ACCENT = SECTION_COLORS[1]
@@ -360,7 +360,14 @@ struct MangaView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(0..<MangaSource.names.count, id: \.self) { index in
-                    Button(action: { store.selectSource(index) }) {
+                    Button(action: {
+                        if index == 0 {
+                            // MyComic 不走原生：Cloudflare 拦死，直接显示网页版。
+                            onOpenWeb?("https://mycomic.com/")
+                        } else {
+                            store.selectSource(index)
+                        }
+                    }) {
                         Text(MangaSource.names[index])
                             .font(.system(size: 14, weight: store.selectedSource == index ? .semibold : .regular))
                             .foregroundColor(store.selectedSource == index ? .white : TEXT)
@@ -385,7 +392,7 @@ struct MangaView: View {
                 .foregroundColor(TEXT)
                 .autocorrectionDisabled(true)
                 .textInputAutocapitalization(.never)
-                .onSubmit { store.search(keyword: query) }
+                .onSubmit { submitSearch() }
             if !query.isEmpty {
                 Button(action: {
                     query = ""
@@ -396,7 +403,7 @@ struct MangaView: View {
                 }
                 .buttonStyle(.plain)
             }
-            Button(action: { store.search(keyword: query) }) {
+            Button(action: { submitSearch() }) {
                 Text("搜索")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundColor(.white)
@@ -413,6 +420,18 @@ struct MangaView: View {
         .cornerRadius(12)
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
+    }
+
+    /// 提交搜索：漫本搜索站本身坏了（搜不到），直接显示网页版；其他源走原生。
+    private func submitSearch() {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        if store.selectedSource == 2 {
+            let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
+            onOpenWeb?("https://www.manben.com/search/?keyword=\(encoded)")
+        } else {
+            store.search(keyword: q)
+        }
     }
 
     private var homeContent: some View {
@@ -508,7 +527,6 @@ struct MangaView: View {
         case 0: return "https://mycomic.com/"
         case 1: return "https://komiic.cc/"
         case 2: return "https://www.manben.com/"
-        case 3: return "https://kzo.moe/"
         default: return nil
         }
     }
@@ -520,9 +538,7 @@ struct MangaView: View {
             if let manga = store.selectedManga {
                 VStack(spacing: 0) {
                     detailHeader(manga: manga)
-                    if manga.isDownloadOnly {
-                        downloadOnlyBody(manga: manga)
-                    } else if store.detailLoading && store.detailChapters.isEmpty {
+                    if store.detailLoading && store.detailChapters.isEmpty {
                         VStack(spacing: 16) {
                             ProgressView().tint(MANGA_ACCENT)
                             Text("章节加载中…")
@@ -597,31 +613,6 @@ struct MangaView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-    }
-
-    /// Kindle漫画：下载站，没有在线章节。
-    private func downloadOnlyBody(manga: MangaItem) -> some View {
-        VStack(spacing: 16) {
-            Image(systemName: "arrow.down.to.line")
-                .font(.system(size: 32))
-                .foregroundColor(MANGA_ACCENT)
-            Text("Kindle漫画是下载站，提供 mobi / epub 格式下载，可推送到 Kindle 设备，在 App 内不能在线看。")
-                .font(.system(size: 15))
-                .foregroundColor(TEXT)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
-            if let url = URL(string: manga.detailURL) {
-                Link("在 Safari 中打开详情页", destination: url)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 10)
-                    .background(MANGA_ACCENT)
-                    .cornerRadius(20)
-            }
-            Spacer()
-        }
-        .padding(.top, 40)
     }
 
     private func chapterList(manga: MangaItem) -> some View {

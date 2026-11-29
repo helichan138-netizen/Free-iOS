@@ -75,21 +75,22 @@ let sectionDefs: [SectionDef] = [
     SectionDef(
         prefix: "manga", label: "漫画", selectorLabel: "漫画源",
         keepOneToast: "至少保留一个漫画源", addLabel: "＋ 添加源",
-        names: ["MyComic", "Komiic", "漫本漫画", "Kindle漫画"],
+        names: ["MyComic", "Komiic", "漫本漫画"],
         urls: [
             "https://mycomic.com/",
             "https://komiic.cc/",
             "https://www.manben.com/",
-            "https://kzo.moe/",
         ]
     ),
     SectionDef(
         prefix: "novel", label: "小说", selectorLabel: "小说源",
         keepOneToast: "至少保留一个小说源", addLabel: "＋ 添加源",
-        names: ["笔趣阁", "owlook小说"],
+        names: ["笔趣阁", "owlook小说", "言情小说", "笔趣阁1"],
         urls: [
             "https://www.8tsw.com/",
             "https://www.owlook.com.cn/",
+            "https://www.xs8.cn/",
+            "http://8biquge.com/",
         ]
     ),
     SectionDef(
@@ -1528,7 +1529,7 @@ final class AppStore: ObservableObject {
         return URL(string: url)?.host?.lowercased() ?? ""
     }
 
-    /// 漫画 host：MyComic、Komiic、漫本漫画、Kindle漫画（kzo.moe）
+    /// 漫画 host：MyComic、Komiic、漫本漫画
     /// + 包子漫画 / 追光影视 / G站漫画（仅作 trusted-host 保留，默认源里已删除）。
     func isMangaHost(_ host: String) -> Bool {
         let h = host.lowercased()
@@ -1537,7 +1538,6 @@ final class AppStore: ObservableObject {
         if hostMatches(h, "cn.baozimh.com") { return true }
         if hostMatches(h, "cn.twbzmg.com") { return true }
         if hostMatches(h, "manben.com") { return true }
-        if hostMatches(h, "kzo.moe") { return true }
         if hostMatches(h, "godamh.com") { return true }
         return matchesCustom(host: h, prefix: "manga")
     }
@@ -1566,12 +1566,14 @@ final class AppStore: ObservableObject {
         return isVideoHost(host)
     }
 
-    /// 小说 host：笔趣阁、owlook。
+    /// 小说 host：笔趣阁、owlook、言情小说（xs8）、笔趣阁1（8biquge）。
     func isNovelHost(_ host: String) -> Bool {
         let h = host.lowercased()
         if hostMatches(h, "www.8tsw.com") { return true }
         if hostMatches(h, "shu9999.com") { return true }
         if hostMatches(h, "www.owlook.com.cn") { return true }
+        if hostMatches(h, "xs8.cn") { return true }
+        if hostMatches(h, "8biquge.com") { return true }
         return matchesCustom(host: h, prefix: "novel")
     }
 

@@ -78,7 +78,7 @@ enum HostPolicy {
 
     // MARK: - 各分区 host（内置 + 自定义）
 
-    /// 漫画：MyComic、Komiic、漫本漫画、Kindle漫画（kzo.moe）
+    /// 漫画：MyComic、Komiic、漫本漫画
     /// + 包子漫画/追光影视（cn.baozimh.com / cn.twbzmg.com）与 G站漫画
     /// （godamh.com，仅作 trusted-host 保留，默认源里已删除，不要加回默认列表）。
     static func isMangaHost(_ host: String?) -> Bool {
@@ -88,7 +88,6 @@ enum HostPolicy {
         if hostMatches(host, "cn.baozimh.com") { return true }
         if hostMatches(host, "cn.twbzmg.com") { return true }
         if hostMatches(host, "manben.com") { return true }
-        if hostMatches(host, "kzo.moe") { return true }
         if hostMatches(host, "godamh.com") { return true }
         return matchesCustom(host, prefix: "manga")
     }
@@ -120,12 +119,14 @@ enum HostPolicy {
         return isVideoHost(host)
     }
 
-    /// 小说：笔趣阁、owlook。
+    /// 小说：笔趣阁、owlook、言情小说（xs8）、笔趣阁1（8biquge）。
     static func isNovelHost(_ host: String?) -> Bool {
         guard let host = host else { return false }
         if hostMatches(host, "www.8tsw.com") { return true }
         if hostMatches(host, "shu9999.com") { return true }
         if hostMatches(host, "www.owlook.com.cn") { return true }
+        if hostMatches(host, "xs8.cn") { return true }
+        if hostMatches(host, "8biquge.com") { return true }
         return matchesCustom(host, prefix: "novel")
     }
 

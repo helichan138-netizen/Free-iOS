@@ -1,4 +1,4 @@
-// NovelView.swift —— 小说分区原生界面（笔趣阁 / owlook小说）。
+// NovelView.swift —— 小说分区原生界面（笔趣阁 / owlook小说 / 言情小说 / 笔趣阁1）。
 // 顶栏照 FoodView：返回箭头 40x40 + 标题，右上角刷新和房子键；
 // 房子键和顶栏返回都调 onHomeClick 回主页（在详情/阅读器态时返回键先退一层）。
 // 视图三态全由 store 的状态驱动，不用 sheet（避免嵌套 present 的坑）：
@@ -111,7 +111,7 @@ struct NovelView: View {
         }
     }
 
-    /// 源切换：笔趣阁 / owlook小说（选中态用小说薄荷色）。
+    /// 源切换：笔趣阁 / owlook小说 / 言情小说 / 笔趣阁1（选中态用小说薄荷色）。
     private var sourceSwitch: some View {
         HStack(spacing: 8) {
             ForEach(0..<NovelStore.sourceNames.count, id: \.self) { i in
@@ -180,8 +180,10 @@ struct NovelView: View {
                     searchContent
                 } else if store.selectedSource == 0 {
                     shu9999HomeContent
-                } else {
+                } else if store.selectedSource == 1 {
                     owlookHomeContent
+                } else {
+                    searchOnlyHomeContent
                 }
             }
             .padding(.horizontal, 16)
@@ -269,6 +271,16 @@ struct NovelView: View {
                     .buttonStyle(.plain)
                 }
             }
+        }
+    }
+
+    /// 言情小说 / 笔趣阁1 首页：没有榜单，搜索是主入口。
+    private var searchOnlyHomeContent: some View {
+        Group {
+            Text("\(NovelStore.sourceNames[store.selectedSource])没有首页榜单：上方输入书名搜索。")
+                .font(.system(size: 13))
+                .foregroundColor(SUBTITLE)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

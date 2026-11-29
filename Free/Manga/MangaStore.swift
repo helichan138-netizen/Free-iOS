@@ -1,5 +1,5 @@
 // MangaStore.swift —— 漫画分区数据层（原生浏览 + 原生图片阅读器）。
-// 四个源的解析办法（2026-11-28 VM 实测）：
+// 三个源：MyComic、Komiic、漫本漫画。Kindle漫画（kzo.moe）已删（用户 2026-11-29：不要这个源）。
 // - Komiic（komiic.cc）：GraphQL /api/query，全程 JSON，已验通：
 //   首页 hotComics（orderBy DATE_UPDATED）、搜索 searchComicsAndAuthors、
 //   详情 comicById、章节 chaptersByComicId、图片 imageTicketsByChapterId
@@ -8,13 +8,9 @@
 //   详情页 class="cover"/"title"/"subtitle" + /m数字/ 章节；章节图片在
 //   打包 JS（Dean Edwards packer）里，运行时解包取签名图链
 //   （带 hkey + t 过期）。搜索接口没找到（doSearch 定义不在可抓的 JS 里），
-//   走尽力而为，失败给 Safari 兜底。
-// - Kindle漫画（kzo.moe）：首页 disp_divinfo(...) 嵌数据，已验通；
-//   详情页 og:image，已验通；是下载站（mobi/epub，可推送 Kindle），
-//   没有在线章节；搜索要登录，不支持。
-// - MyComic（mycomic.com）：VM 上 Cloudflare 403，只能靠文本抓取确认
-//   地址形态（/comics/{id}、/chapters/{id}、/comics?sort=-update），
-//   解析用多套通用特征兜底，未在 VM 上验过 HTML，手机实测为准。
+//   搜索改走网页版（2026-11-29）。
+// - MyComic（mycomic.com）：Cloudflare 拦死，藏起来的 WKWebView 抓列表也失败
+//   （2026-11-29 用户实测），改回直接显示网页版（2026-11-29），不走原生。
 // 解析失败一律置 error，不崩；失败时界面给“在 Safari 中打开”兜底。
 // 章节列表和阅读进度存 UserDefaults；首页列表也做缓存，先显示缓存再刷新。
 import Foundation
@@ -34,11 +30,8 @@ struct MangaItem: Identifiable, Codable {
     var synopsis: String?
     /// 详情页地址（Safari 兜底用）。
     var detailURL: String
-    /// 源序号：0 MyComic / 1 Komiic / 2 漫本 / 3 Kindle漫画。
+    /// 源序号：0 MyComic / 1 Komiic / 2 漫本。
     var source: Int
-
-    /// Kindle漫画是下载站，没有在线章节，详情页只给下载说明 + Safari 入口。
-    var isDownloadOnly: Bool { source == 3 }
 }
 
 /// 一话（章节）。
@@ -70,20 +63,17 @@ enum MangaSource: Int, CaseIterable {
     case mycomic = 0
     case komiic = 1
     case manben = 2
-    case kzo = 3
 
-    static let names = ["MyComic", "Komiic", "漫本漫画", "Kindle漫画"]
+    static let names = ["MyComic", "Komiic", "漫本漫画"]
     static let baseURLs = [
         "https://mycomic.com",
         "https://komiic.cc",
         "https://www.manben.com",
-        "https://kzo.moe",
     ]
     static let homeURLs = [
         "https://mycomic.com/",
         "https://komiic.cc/",
         "https://www.manben.com/",
-        "https://kzo.moe/",
     ]
 
     var name: String { Self.names[rawValue] }
@@ -190,8 +180,6 @@ final class MangaStore: ObservableObject {
 
     private var loadedSources = Set<Int>()
     private let defaults = UserDefaults.standard
-    /// MyComic 抓取器：Cloudflare 拦 URLSession，首页/搜索改走藏起来的 WKWebView。
-    private let myComicScraper = MyComicWebScraper()
 
     init() {
         if let data = defaults.data(forKey: "manga_read_progress"),
@@ -309,8 +297,7 @@ final class MangaStore: ObservableObject {
         switch selectedSource {
         case 0: return "https://mycomic.com/comics?sort=-update"
         case 1: return "https://komiic.cc/"
-        case 2: return "https://www.manben.com/search/"
-        default: return "https://kzo.moe/"
+        default: return "https://www.manben.com/search/"
         }
     }
 
@@ -379,25 +366,9 @@ final class MangaStore: ObservableObject {
                     done(nil, self.fetchErrorText(error))
                 }
             }
-        case 3:
-            fetchText(MangaSource.homeURLs[3], referer: nil) { [weak self] result in
-                guard let self = self else { return }
-                switch result {
-                case .success(let html):
-                    done(self.parseKzoHome(html), nil)
-                case .failure(let error):
-                    done(nil, self.fetchErrorText(error))
-                }
-            }
         default:
-            // MyComic：Cloudflare 拦 URLSession，首页改走藏起来的 WKWebView 抓列表。
-            myComicScraper.loadHome { items in
-                if let items = items, !items.isEmpty {
-                    done(items, nil)
-                } else {
-                    done(nil, "MyComic 暂时打不开，可以用网页版打开")
-                }
-            }
+            // MyComic 不走原生（点源直接进网页版），到这里说明被误调，给一句提示。
+            done(nil, "MyComic 请用网页版打开")
         }
     }
 
@@ -450,18 +421,9 @@ final class MangaStore: ObservableObject {
                     done(nil, self.fetchErrorText(error))
                 }
             }
-        case 3:
-            // kzo 搜索要登录账号，App 内不支持。
-            done(nil, "Kindle漫画搜索需要登录账号，请在 Safari 里搜")
         default:
-            // MyComic：Cloudflare 拦 URLSession，搜索改走藏起来的 WKWebView 抓列表。
-            myComicScraper.search(keyword: keyword) { items in
-                if let items = items, !items.isEmpty {
-                    done(items, nil)
-                } else {
-                    done(nil, "MyComic 搜索暂不可用，可以在 Safari 里搜")
-                }
-            }
+            // MyComic 不走原生（点源直接进网页版），到这里说明被误调，给一句提示。
+            done(nil, "MyComic 请用网页版打开")
         }
     }
 
@@ -480,8 +442,7 @@ final class MangaStore: ObservableObject {
                     self.detailError = nil
                     self.saveCachedChapters(chapters, for: item.id)
                 } else if self.detailChapters.isEmpty {
-                    // Kindle漫画没有章节，不算加载失败。
-                    self.detailError = enriched.isDownloadOnly ? nil : (error ?? "章节列表加载失败")
+                    self.detailError = error ?? "章节列表加载失败"
                 } else {
                     // 有缓存章节时刷新失败：留着缓存，记一条弱提示。
                     self.detailError = "刷新失败，显示的是缓存章节"
@@ -498,17 +459,6 @@ final class MangaStore: ObservableObject {
                 case .success(let html):
                     let parsed = self.parseManbenDetail(html, item: item)
                     done(parsed.chapters, parsed.item, parsed.chapters.isEmpty ? "章节列表解析失败，源可能改版了" : nil)
-                case .failure(let error):
-                    done([], item, self.fetchErrorText(error))
-                }
-            }
-        case 3:
-            fetchText(item.detailURL, referer: "https://kzo.moe/") { [weak self] result in
-                guard let self = self else { return }
-                switch result {
-                case .success(let html):
-                    let enriched = self.parseKzoDetail(html, item: item)
-                    done([], enriched, nil)
                 case .failure(let error):
                     done([], item, self.fetchErrorText(error))
                 }
@@ -731,7 +681,7 @@ final class MangaStore: ObservableObject {
         }.resume()
     }
 
-    // MARK: - MyComic 详情解析（首页/搜索已改走 MyComicWebScraper，见该文件）
+    // MARK: - MyComic 详情解析（MyComic 首页/搜索已改走网页版；详情解析留给深链兜底）
 
     private func parseMyComicDetail(_ html: String, item: MangaItem) -> (chapters: [MangaChapter], item: MangaItem) {
         var enriched = item
@@ -938,50 +888,6 @@ final class MangaStore: ObservableObject {
             out += ns.substring(from: cursor)
         }
         return out
-    }
-
-    // MARK: - Kindle漫画解析（已验通首页/详情；下载站，无在线章节）
-
-    /// 首页：disp_divinfo("div_info_"+"N", 书地址, 封面, 边框, 标签…, 评分, 书名, 作者, …)
-    private func parseKzoHome(_ html: String) -> [MangaItem] {
-        var items: [MangaItem] = []
-        var seen = Set<String>()
-        let calls = regexGroups(#"disp_divinfo\(.*?\)"#, in: html, options: [.dotMatchesLineSeparators])
-        for groups in calls {
-            guard groups.count >= 1 else { continue }
-            let call = groups[0]
-            let quoted = regexGroups(#""([^"]*)""#, in: call)
-            // quoted[0]="div_info_" [1]=序号 [2]=书地址 [3]=封面 [9]=评分 [10]=书名 [11]=作者
-            guard quoted.count >= 12 else { continue }
-            let bookURL = quoted[2][1]
-            guard !bookURL.isEmpty, !seen.contains(bookURL) else { continue }
-            seen.insert(bookURL)
-            let title = decodeEntities(quoted[10][1])
-            guard !title.isEmpty else { continue }
-            let author = decodeEntities(quoted[11][1])
-            let score = quoted[9][1]
-            items.append(MangaItem(id: "kzo:\(bookURL)", title: title, coverURL: quoted[3][1], author: author.isEmpty ? nil : author, latestChapter: score.isEmpty ? nil : score + "分", synopsis: nil, detailURL: bookURL, source: 3))
-        }
-        return items
-    }
-
-    /// 详情页：标题 "书名 : 作者 [Kindle漫畫|epub漫畫] [kzo.moe]"，封面走 og:image。
-    private func parseKzoDetail(_ html: String, item: MangaItem) -> MangaItem {
-        var enriched = item
-        if let t = regexFirst(#"<title>([^<]+?)\s*\[Kindle"#, in: html, options: [.caseInsensitive]) {
-            let full = decodeEntities(t[1].trimmingCharacters(in: .whitespacesAndNewlines))
-            let parts = full.components(separatedBy: " : ")
-            if parts.count >= 2 {
-                enriched.title = parts[0].trimmingCharacters(in: .whitespaces)
-                enriched.author = parts[1].trimmingCharacters(in: .whitespaces)
-            } else {
-                enriched.title = full
-            }
-        }
-        if let cover = regexFirst(#"<meta[^>]+property="og:image"[^>]+content="([^"]+)""#, in: html, options: [.caseInsensitive]) {
-            enriched.coverURL = cover[1]
-        }
-        return enriched
     }
 
     // MARK: - 通用网络 / 文本工具
