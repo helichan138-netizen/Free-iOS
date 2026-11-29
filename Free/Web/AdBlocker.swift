@@ -94,7 +94,7 @@ enum AdBlocker {
             "gazes.top", "www.qqys01.com", "www.kankanya.me", "fktv.me",
             "z02.zgtv.online",
             "mycomic.com", "komiic.cc", "cn.baozimh.com", "cn.twbzmg.com",
-            "manben.com", "godamh.com",
+            "godamh.com",
             "www.yikm.net", "game.haiyong.site", "classicjoy.games",
             "flash.homes", "miyeji.cn"
         ]

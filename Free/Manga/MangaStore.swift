@@ -1,14 +1,15 @@
 // MangaStore.swift —— 漫画分区数据层（原生浏览 + 原生图片阅读器）。
-// 三个源：MyComic、Komiic、漫本漫画。Kindle漫画（kzo.moe）已删（用户 2026-11-29：不要这个源）。
+// 两个源：MyComic、Komiic。Kindle漫画（kzo.moe）已删（用户 2026-11-29：不要这个源）。
+// 漫本漫画（manben.com）已删（用户 2026-11-30：不要漫本了）。
+// 2026-11-30 曾验 CopyManga（拷贝漫画）与 YoYoManga（COLAMANGA）：
+// CopyManga 搜索 API 通、封面能出，但详情/章节/正文 API 全回 "error"
+// （copy4000/copy5000/mangacopy 三镜像、双 UUID 均如此），做不成原生源，未接入；
+// YoYoManga 首页通（200），但详情/搜索/列表页全是 523（源站不可达，curl 与
+// 浏览器抓取双路验证），也做不成原生源，未接入。两个源都不要硬接，等站恢复再说。
 // - Komiic（komiic.cc）：GraphQL /api/query，全程 JSON，已验通：
 //   首页 hotComics（orderBy DATE_UPDATED）、搜索 searchComicsAndAuthors、
 //   详情 comicById、章节 chaptersByComicId、图片 imageTicketsByChapterId
 //   （每张图带 url + X-Image-Ticket，15 分钟过期；无 ticket 回 401）。
-// - 漫本（manben.com）：服务端渲染 HTML，已验通：首页 /mh-xxx/ 列表、
-//   详情页 class="cover"/"title"/"subtitle" + /m数字/ 章节；章节图片在
-//   打包 JS（Dean Edwards packer）里，运行时解包取签名图链
-//   （带 hkey + t 过期）。搜索接口没找到（doSearch 定义不在可抓的 JS 里），
-//   搜索改走网页版（2026-11-29）。
 // - MyComic（mycomic.com）：Cloudflare 拦死，藏起来的 WKWebView 抓列表也失败
 //   （2026-11-29 用户实测），改回直接显示网页版（2026-11-29），不走原生。
 // 解析失败一律置 error，不崩；失败时界面给“在 Safari 中打开”兜底。
@@ -20,7 +21,7 @@ import Combine
 
 /// 一部漫画（首页 / 搜索 / 详情共用）。
 struct MangaItem: Identifiable, Codable {
-    /// 跨源唯一 id：源前缀 + 源内 id，如 "komiic:915"、"manben:/mh-xxx/"。
+    /// 跨源唯一 id：源前缀 + 源内 id，如 "komiic:915"。
     var id: String
     var title: String
     var coverURL: String?
@@ -30,18 +31,18 @@ struct MangaItem: Identifiable, Codable {
     var synopsis: String?
     /// 详情页地址（Safari 兜底用）。
     var detailURL: String
-    /// 源序号：0 MyComic / 1 Komiic / 2 漫本。
+    /// 源序号：0 MyComic / 1 Komiic。
     var source: Int
 }
 
 /// 一话（章节）。
 struct MangaChapter: Identifiable, Codable {
-    /// 源内章节 id（Komiic 是数字 id，漫本是 /m数字/，MyComic 是数字 id）。
+    /// 源内章节 id（Komiic 是数字 id，MyComic 是数字 id）。
     var id: String
     var title: String
     /// 章节页地址（Safari 兜底用）。
     var url: String
-    /// 阅读顺序（0 起，按站内正序排：Komiic 按 serial，漫本按第1回起）。
+    /// 阅读顺序（0 起，按站内正序排：Komiic 按 serial）。
     var order: Int
 }
 
@@ -51,7 +52,7 @@ struct MangaPageImage: Identifiable, Codable {
     var url: String
     /// Komiic 图片票据：取图时要带 X-Image-Ticket 请求头，否则 401。
     var ticket: String?
-    /// 取图时要带的 Referer（漫本 CDN 用；Komiic 不用）。
+    /// 取图时要带的 Referer（Komiic 不用）。
     var referer: String?
     var width: Int?
     var height: Int?
@@ -62,18 +63,15 @@ struct MangaPageImage: Identifiable, Codable {
 enum MangaSource: Int, CaseIterable {
     case mycomic = 0
     case komiic = 1
-    case manben = 2
 
-    static let names = ["MyComic", "Komiic", "漫本漫画"]
+    static let names = ["MyComic", "Komiic"]
     static let baseURLs = [
         "https://mycomic.com",
         "https://komiic.cc",
-        "https://www.manben.com",
     ]
     static let homeURLs = [
         "https://mycomic.com/",
         "https://komiic.cc/",
-        "https://www.manben.com/",
     ]
 
     var name: String { Self.names[rawValue] }
@@ -296,8 +294,7 @@ final class MangaStore: ObservableObject {
     var currentSearchURL: String {
         switch selectedSource {
         case 0: return "https://mycomic.com/comics?sort=-update"
-        case 1: return "https://komiic.cc/"
-        default: return "https://www.manben.com/search/"
+        default: return "https://komiic.cc/"
         }
     }
 
@@ -356,16 +353,6 @@ final class MangaStore: ObservableObject {
         switch source {
         case 1:
             fetchKomiicHome(completion: done)
-        case 2:
-            fetchText(MangaSource.homeURLs[2], referer: nil) { [weak self] result in
-                guard let self = self else { return }
-                switch result {
-                case .success(let html):
-                    done(self.parseManbenHome(html), nil)
-                case .failure(let error):
-                    done(nil, self.fetchErrorText(error))
-                }
-            }
         default:
             // MyComic 不走原生（点源直接进网页版），到这里说明被误调，给一句提示。
             done(nil, "MyComic 请用网页版打开")
@@ -405,22 +392,6 @@ final class MangaStore: ObservableObject {
         switch source {
         case 1:
             fetchKomiicSearch(keyword: keyword, completion: done)
-        case 2:
-            let q = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
-            fetchText("https://www.manben.com/search/?keyword=\(q)", referer: "https://www.manben.com/search/") { [weak self] result in
-                guard let self = self else { return }
-                switch result {
-                case .success(let html):
-                    let items = self.parseManbenHome(html)
-                    if items.isEmpty {
-                        done(nil, "漫本搜索暂不可用，可以在 Safari 里搜")
-                    } else {
-                        done(items, nil)
-                    }
-                case .failure(let error):
-                    done(nil, self.fetchErrorText(error))
-                }
-            }
         default:
             // MyComic 不走原生（点源直接进网页版），到这里说明被误调，给一句提示。
             done(nil, "MyComic 请用网页版打开")
@@ -452,17 +423,6 @@ final class MangaStore: ObservableObject {
         switch item.source {
         case 1:
             fetchKomiicDetail(item: item, completion: done)
-        case 2:
-            fetchText(item.detailURL, referer: "https://www.manben.com/") { [weak self] result in
-                guard let self = self else { return }
-                switch result {
-                case .success(let html):
-                    let parsed = self.parseManbenDetail(html, item: item)
-                    done(parsed.chapters, parsed.item, parsed.chapters.isEmpty ? "章节列表解析失败，源可能改版了" : nil)
-                case .failure(let error):
-                    done([], item, self.fetchErrorText(error))
-                }
-            }
         default:
             fetchText(item.detailURL, referer: "https://mycomic.com/") { [weak self] result in
                 guard let self = self else { return }
@@ -510,21 +470,6 @@ final class MangaStore: ObservableObject {
         switch manga.source {
         case 1:
             fetchKomiicTickets(chapterId: chapter.id, completion: done)
-        case 2:
-            fetchText(chapter.url, referer: "https://www.manben.com/") { [weak self] result in
-                guard let self = self else { return }
-                switch result {
-                case .success(let html):
-                    let urls = self.parseManbenChapterImages(html)
-                    if urls.isEmpty {
-                        done(nil, "图片列表解析失败，源可能改版了")
-                    } else {
-                        done(urls.enumerated().map { MangaPageImage(id: "manben-\($0.offset)", url: $0.element, ticket: nil, referer: "https://www.manben.com/", width: nil, height: nil) }, nil)
-                    }
-                case .failure(let error):
-                    done(nil, self.fetchErrorText(error))
-                }
-            }
         default:
             fetchText(chapter.url, referer: manga.source == 0 ? "https://mycomic.com/" : nil) { [weak self] result in
                 guard let self = self else { return }
@@ -744,150 +689,6 @@ final class MangaStore: ObservableObject {
             }
         }
         return urls
-    }
-
-    // MARK: - 漫本解析（已验通）
-
-    /// 首页：<li><div class="item"><a href="/mh-xxx/"><img class="halfImg" src="封面" title="书名">…<p>书名</p>
-    private func parseManbenHome(_ html: String) -> [MangaItem] {
-        var items: [MangaItem] = []
-        var seen = Set<String>()
-        // 逐个锚点往后看 600 字符找封面和书名
-        let ns = html as NSString
-        guard let anchorRegex = try? NSRegularExpression(pattern: #"<a\s+href="(/mh-[^"]+/)"[^>]*>"#, options: [.caseInsensitive]) else { return [] }
-        let matches = anchorRegex.matches(in: html, options: [], range: NSRange(location: 0, length: ns.length))
-        for m in matches {
-            let hrefRange = m.range(at: 1)
-            guard hrefRange.location != NSNotFound else { continue }
-            let href = ns.substring(with: hrefRange)
-            guard !seen.contains(href) else { continue }
-            seen.insert(href)
-            let windowStart = m.range.location + m.range.length
-            let windowLength = min(600, ns.length - windowStart)
-            guard windowLength > 0 else { continue }
-            let window = ns.substring(with: NSRange(location: windowStart, length: windowLength))
-            var title = ""
-            var cover: String? = nil
-            if let img = regexFirst(#"<img[^>]+src="([^"]+)"[^>]*title="([^"]*)""#, in: window, options: [.caseInsensitive]) {
-                cover = img[1]
-                title = img[2]
-            } else if let img = regexFirst(#"<img[^>]+title="([^"]*)"[^>]*src="([^"]+)""#, in: window, options: [.caseInsensitive]) {
-                title = img[1]
-                cover = img[2]
-            } else if let img = regexFirst(#"<img[^>]+src="([^"]+)""#, in: window, options: [.caseInsensitive]) {
-                cover = img[1]
-            }
-            if title.isEmpty {
-                if let p = regexFirst(#"<p>([^<]+)</p>"#, in: window) {
-                    title = p[1]
-                }
-            }
-            title = decodeEntities(title.trimmingCharacters(in: .whitespacesAndNewlines))
-            if title.isEmpty {
-                // 没拿到真实标题就跳过：不能用地址 slug 当标题，否则分类导航
-                // 链接（/mh-ranklist/、/mh-completed/ 等）会变成假漫画混进结果里。
-                continue
-            }
-            let detailURL = absolutize(href, base: "https://www.manben.com")
-            items.append(MangaItem(id: "manben:\(href)", title: title, coverURL: cover.map { absolutize($0, base: "https://www.manben.com") }, author: nil, latestChapter: nil, synopsis: nil, detailURL: detailURL, source: 2))
-        }
-        return items
-    }
-
-    private func parseManbenDetail(_ html: String, item: MangaItem) -> (chapters: [MangaChapter], item: MangaItem) {
-        var enriched = item
-        if let cover = regexFirst(#"<img class="cover" src="([^"]+)" alt="([^"]*)""#, in: html, options: [.caseInsensitive]) {
-            enriched.coverURL = absolutize(cover[1], base: "https://www.manben.com")
-            if !cover[2].isEmpty { enriched.title = decodeEntities(cover[2]) }
-        }
-        if let t = regexFirst(#"class="title">\s*([^<]+)"#, in: html) {
-            enriched.title = decodeEntities(t[1].trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        if let a = regexFirst(#"作者：\s*([^<\n]+)"#, in: html) {
-            enriched.author = decodeEntities(a[1].trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        if let latest = regexFirst(#"更新至：([^\s<]+)"#, in: html) {
-            enriched.latestChapter = "更新至：" + latest[1]
-        }
-        let chapterLinks = regexGroups(#"<a href="(/m\d+/)"[^>]*>([^<]+)"#, in: html)
-        var seen = Set<String>()
-        var chapters: [MangaChapter] = []
-        for groups in chapterLinks {
-            guard groups.count >= 3 else { continue }
-            let path = groups[1]
-            guard !seen.contains(path) else { continue }
-            seen.insert(path)
-            let title = decodeEntities(groups[2].trimmingCharacters(in: .whitespacesAndNewlines))
-            chapters.append(MangaChapter(id: path, title: title, url: absolutize(path, base: "https://www.manben.com"), order: chapters.count))
-        }
-        return (chapters, enriched)
-    }
-
-    /// 章节页图片：先解包内嵌的 Dean Edwards packer 取签名图链，失败再找直链 img。
-    private func parseManbenChapterImages(_ html: String) -> [String] {
-        if let unpacked = unpackManbenPacker(html) {
-            let urls = regexGroups(#"https?://[^\s"'<>]+\.(?:jpg|jpeg|png|webp)(?:\?[^\s"'<>]*)?"#, in: unpacked, options: [.caseInsensitive])
-                .map { $0[0] }
-                .filter { $0.lowercased().contains("cdndm5") }
-            var deduped: [String] = []
-            var seen = Set<String>()
-            for u in urls {
-                guard !seen.contains(u) else { continue }
-                seen.insert(u)
-                deduped.append(u)
-            }
-            if !deduped.isEmpty { return deduped }
-        }
-        // 兜底：页里直链的漫画图（排除 UI 素材站 css122us）
-        let imgs = regexGroups(#"<img[^>]+(?:data-src|src)="([^"]+)""#, in: html, options: [.caseInsensitive])
-        var urls: [String] = []
-        var seen = Set<String>()
-        for groups in imgs {
-            guard groups.count >= 2 else { continue }
-            let raw = groups[1]
-            let lower = raw.lowercased()
-            if lower.contains("css122us") || lower.contains("logo") || lower.hasSuffix(".svg") { continue }
-            let abs = absolutize(raw, base: "https://www.manben.com")
-            guard !seen.contains(abs) else { continue }
-            seen.insert(abs)
-            urls.append(abs)
-        }
-        return urls
-    }
-
-    /// 解开漫本章节页里的 Dean Edwards packer：
-    /// eval(function(p,a,c,k,e,d){...}('PAYLOAD',基数,个数,'词1|词2|...'.split('|'),0,{}))
-    /// payload 里的单词是 36 进制下标，查字典还原。
-    private func unpackManbenPacker(_ html: String) -> String? {
-        guard html.contains("eval(function(p,a,c,k,e,d)") else { return nil }
-        guard let groups = regexFirst(#"\}\('(.*?)',\d+,\d+,'([^']*)'\.split\('\|'\)"#, in: html, options: [.dotMatchesLineSeparators]) else { return nil }
-        let payload = groups[1].replacingOccurrences(of: "\\'", with: "'")
-        let dict = groups[2].components(separatedBy: "|")
-        guard !dict.isEmpty else { return nil }
-        guard let regex = try? NSRegularExpression(pattern: #"\b[A-Za-z0-9_$]+\b"#, options: []) else { return nil }
-        let ns = payload as NSString
-        let matches = regex.matches(in: payload, options: [], range: NSRange(location: 0, length: ns.length))
-        var out = ""
-        var cursor = 0
-        for match in matches {
-            let r = match.range
-            if r.location > cursor {
-                out += ns.substring(with: NSRange(location: cursor, length: r.location - cursor))
-            }
-            let token = ns.substring(with: r)
-            if let n = Int(token, radix: 36), n < dict.count {
-                // 注意：字典里可能有空串（如索引 1），标准解包器照样用空串替换，
-                // 不能跳过——漫本的图链里 type= 的值就是空串，写成 type=1 会验签失败。
-                out += dict[n]
-            } else {
-                out += token
-            }
-            cursor = r.location + r.length
-        }
-        if cursor < ns.length {
-            out += ns.substring(from: cursor)
-        }
-        return out
     }
 
     // MARK: - 通用网络 / 文本工具

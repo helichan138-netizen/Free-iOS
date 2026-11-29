@@ -1,8 +1,8 @@
 // MangaView.swift —— 漫画分区原生界面（深色底 + 漫画紫 #8B5CF6）。
 // 三层：首页网格（源切换 + 搜索）→ 详情（章节列表）→ 原生图片阅读器。
-// 图片不用 AsyncImage：Komiic 图要带 X-Image-Ticket 请求头，漫本图要带
-// Referer，所以走自带的 MangaRemoteImage（URLSession + 内存/磁盘缓存）。
-// MyComic 点源直接进网页版（2026-11-29）；漫本搜索也走网页版；Kindle漫画已删。
+// 图片不用 AsyncImage：Komiic 图要带 X-Image-Ticket 请求头，所以走自带的
+// MangaRemoteImage（URLSession + 内存/磁盘缓存）。
+// MyComic 点源直接进网页版（2026-11-29）；漫本漫画已删（2026-11-30）；Kindle漫画已删。
 import SwiftUI
 
 private let MANGA_ACCENT = SECTION_COLORS[1]
@@ -77,12 +77,11 @@ enum MangaImageCache {
             completion(nil)
             return
         }
-        // Komiic 封面/章节图在 public.komiic.com 上、漫本封面/章节图在
-        // *.cdndm5.com 上：用户手机分流代理连不上这两个域名（日志 status=0，
-        // 连 HTTP 响应都没有），封面全挂。改走 images.weserv.nl 图片代理
-        // （VM 实测 200，可正常出图）；缓存 key 仍用原始 urlString，图本身不变。
+        // Komiic 封面/章节图在 public.komiic.com 上：用户手机分流代理连不上这个
+        // 域名（日志 status=0，连 HTTP 响应都没有），封面全挂。改走 images.weserv.nl
+        // 图片代理（VM 实测 200，可正常出图）；缓存 key 仍用原始 urlString，图本身不变。
         var fetchURL = url
-        let blockedImageHost = url.host == "public.komiic.com" || (url.host?.hasSuffix(".cdndm5.com") == true)
+        let blockedImageHost = url.host == "public.komiic.com"
         if blockedImageHost,
            let proxy = URL(string: "https://images.weserv.nl/?url=" + url.host! + url.path) {
             fetchURL = proxy
@@ -364,9 +363,6 @@ struct MangaView: View {
                         if index == 0 {
                             // MyComic 不走原生：Cloudflare 拦死，直接显示网页版。
                             onOpenWeb?("https://mycomic.com/")
-                        } else if index == 2 {
-                            // 漫本跟安卓版同款：直接显示网页版，站内搜索用站自己的搜索框。
-                            onOpenWeb?("https://www.manben.com/")
                         } else {
                             store.selectSource(index)
                         }
@@ -425,17 +421,11 @@ struct MangaView: View {
         .padding(.bottom, 8)
     }
 
-    /// 提交搜索：漫本搜索站本身坏了（搜不到），直接显示网页版；其他源走原生。
+    /// 提交搜索：全部走原生。
     private func submitSearch() {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
-        if store.selectedSource == 2 {
-            // 漫本站自己的搜索地址格式（站内搜索框提交的地址）。
-            let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
-            onOpenWeb?("https://www.manben.com/search?title=\(encoded)&language=1")
-        } else {
-            store.search(keyword: q)
-        }
+        store.search(keyword: q)
     }
 
     private var homeContent: some View {
@@ -525,12 +515,11 @@ struct MangaView: View {
         .padding(.bottom, 24)
     }
 
-    /// 各源封面图的 Referer（漫本 CDN 要，其他源带了也无害）。
+    /// 各源封面图的 Referer（Komiic 不用，带了也无害）。
     private func refererFor(source: Int) -> String? {
         switch source {
         case 0: return "https://mycomic.com/"
         case 1: return "https://komiic.cc/"
-        case 2: return "https://www.manben.com/"
         default: return nil
         }
     }

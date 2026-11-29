@@ -75,11 +75,10 @@ let sectionDefs: [SectionDef] = [
     SectionDef(
         prefix: "manga", label: "漫画", selectorLabel: "漫画源",
         keepOneToast: "至少保留一个漫画源", addLabel: "＋ 添加源",
-        names: ["MyComic", "Komiic", "漫本漫画"],
+        names: ["MyComic", "Komiic"],
         urls: [
             "https://mycomic.com/",
             "https://komiic.cc/",
-            "https://www.manben.com/",
         ]
     ),
     SectionDef(
@@ -992,7 +991,7 @@ final class AppStore: ObservableObject {
         webEngine.resumeTimers()
         recordRecent(section: section, url: url)
         // 同步源指示器：按打开的地址算出所属源，否则指示器还停在旧源上
-        //（漫本搜索开网页版时指示器仍显示 MyComic 的根因）。
+        //（搜漫画开网页版时指示器仍显示旧源的根因，2026-11-29 修）。
         currentIndex[section] = findSourceIndex(section: section, url: url)
         if !sameUrl(webEngine.currentURL, url) {
             sectionLastURL[section] = url
@@ -1532,7 +1531,7 @@ final class AppStore: ObservableObject {
         return URL(string: url)?.host?.lowercased() ?? ""
     }
 
-    /// 漫画 host：MyComic、Komiic、漫本漫画
+    /// 漫画 host：MyComic、Komiic
     /// + 包子漫画 / 追光影视 / G站漫画（仅作 trusted-host 保留，默认源里已删除）。
     func isMangaHost(_ host: String) -> Bool {
         let h = host.lowercased()
@@ -1540,7 +1539,6 @@ final class AppStore: ObservableObject {
         if hostMatches(h, "komiic.cc") { return true }
         if hostMatches(h, "cn.baozimh.com") { return true }
         if hostMatches(h, "cn.twbzmg.com") { return true }
-        if hostMatches(h, "manben.com") { return true }
         if hostMatches(h, "godamh.com") { return true }
         return matchesCustom(host: h, prefix: "manga")
     }
