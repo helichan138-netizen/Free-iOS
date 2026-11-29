@@ -123,6 +123,7 @@ enum HostPolicy {
     /// 小说：笔趣阁、owlook。
     static func isNovelHost(_ host: String?) -> Bool {
         guard let host = host else { return false }
+        if hostMatches(host, "www.8tsw.com") { return true }
         if hostMatches(host, "shu9999.com") { return true }
         if hostMatches(host, "www.owlook.com.cn") { return true }
         return matchesCustom(host, prefix: "novel")

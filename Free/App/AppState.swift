@@ -88,7 +88,7 @@ let sectionDefs: [SectionDef] = [
         keepOneToast: "至少保留一个小说源", addLabel: "＋ 添加源",
         names: ["笔趣阁", "owlook小说"],
         urls: [
-            "https://shu9999.com/%E7%AC%94%E8%B6%A3%E9%98%8102/mybook",
+            "https://www.8tsw.com/",
             "https://www.owlook.com.cn/",
         ]
     ),
@@ -1569,6 +1569,7 @@ final class AppStore: ObservableObject {
     /// 小说 host：笔趣阁、owlook。
     func isNovelHost(_ host: String) -> Bool {
         let h = host.lowercased()
+        if hostMatches(h, "www.8tsw.com") { return true }
         if hostMatches(h, "shu9999.com") { return true }
         if hostMatches(h, "www.owlook.com.cn") { return true }
         return matchesCustom(host: h, prefix: "novel")

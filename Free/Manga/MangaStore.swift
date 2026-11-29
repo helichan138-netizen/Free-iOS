@@ -190,6 +190,8 @@ final class MangaStore: ObservableObject {
 
     private var loadedSources = Set<Int>()
     private let defaults = UserDefaults.standard
+    /// MyComic 抓取器：Cloudflare 拦 URLSession，首页/搜索改走藏起来的 WKWebView。
+    private let myComicScraper = MyComicWebScraper()
 
     init() {
         if let data = defaults.data(forKey: "manga_read_progress"),
@@ -388,13 +390,12 @@ final class MangaStore: ObservableObject {
                 }
             }
         default:
-            fetchText(MangaSource.homeURLs[0], referer: nil) { [weak self] result in
-                guard let self = self else { return }
-                switch result {
-                case .success(let html):
-                    done(self.parseMyComicHome(html), nil)
-                case .failure(let error):
-                    done(nil, self.fetchErrorText(error))
+            // MyComic：Cloudflare 拦 URLSession，首页改走藏起来的 WKWebView 抓列表。
+            myComicScraper.loadHome { items in
+                if let items = items, !items.isEmpty {
+                    done(items, nil)
+                } else {
+                    done(nil, "MyComic 暂时打不开，可以用网页版打开")
                 }
             }
         }
@@ -453,7 +454,14 @@ final class MangaStore: ObservableObject {
             // kzo 搜索要登录账号，App 内不支持。
             done(nil, "Kindle漫画搜索需要登录账号，请在 Safari 里搜")
         default:
-            fetchMyComicSearch(keyword: keyword, completion: done)
+            // MyComic：Cloudflare 拦 URLSession，搜索改走藏起来的 WKWebView 抓列表。
+            myComicScraper.search(keyword: keyword) { items in
+                if let items = items, !items.isEmpty {
+                    done(items, nil)
+                } else {
+                    done(nil, "MyComic 搜索暂不可用，可以在 Safari 里搜")
+                }
+            }
         }
     }
 
@@ -723,79 +731,7 @@ final class MangaStore: ObservableObject {
         }.resume()
     }
 
-    // MARK: - MyComic 解析（通用特征兜底；VM 上 Cloudflare 403，未验过 HTML）
-
-    /// 首页：抓 /comics/{id} 链接当条目；标题取链接文字，取不到就取附近图片的 alt/title。
-    private func parseMyComicHome(_ html: String) -> [MangaItem] {
-        var items: [MangaItem] = []
-        var seen = Set<String>()
-        let links = regexGroups(#"<a[^>]+href="/comics/(\d+)"[^>]*>(.*?)</a>"#, in: html, options: [.dotMatchesLineSeparators, .caseInsensitive])
-        for groups in links {
-            guard groups.count >= 3 else { continue }
-            let comicId = groups[1]
-            guard !seen.contains(comicId) else { continue }
-            seen.insert(comicId)
-            var title = stripTags(groups[2]).trimmingCharacters(in: .whitespacesAndNewlines)
-            if title.isEmpty {
-                // 链接里是封面图时，取 img 的 alt / title
-                if let alt = regexFirst(#"<a[^>]+href="/comics/\#(comicId)"[^>]*>.*?<img[^>]+(?:alt|title)="([^"]+)"#, in: html, options: [.dotMatchesLineSeparators, .caseInsensitive]) {
-                    title = decodeEntities(alt[1])
-                }
-            }
-            if title.isEmpty { continue }
-            let cover = myComicCoverNear(html: html, comicId: comicId)
-            items.append(MangaItem(id: "mycomic:\(comicId)", title: decodeEntities(title), coverURL: cover, author: nil, latestChapter: nil, synopsis: nil, detailURL: "https://mycomic.com/comics/\(comicId)", source: 0))
-            if items.count >= 60 { break }
-        }
-        return items
-    }
-
-    /// 在某部漫画链接附近找封面图（同一行/附近 1500 字符内的 img）。
-    private func myComicCoverNear(html: String, comicId: String) -> String? {
-        guard let anchorRange = html.range(of: "/comics/\(comicId)") else { return nil }
-        let start = html.index(anchorRange.lowerBound, offsetBy: -1500, limitedBy: html.startIndex) ?? html.startIndex
-        let end = html.index(anchorRange.upperBound, offsetBy: 1500, limitedBy: html.endIndex) ?? html.endIndex
-        let window = String(html[start..<end])
-        let imgs = regexGroups(#"<img[^>]+src="([^"]+)""#, in: window, options: [.caseInsensitive])
-        for groups in imgs {
-            guard groups.count >= 2 else { continue }
-            let src = groups[1]
-            let lower = src.lowercased()
-            if lower.contains("logo") || lower.contains("icon") || lower.contains("avatar") || lower.hasSuffix(".svg") { continue }
-            return absolutize(src, base: "https://mycomic.com")
-        }
-        return nil
-    }
-
-    private func fetchMyComicSearch(keyword: String, completion: @escaping ([MangaItem]?, String?) -> Void) {
-        let q = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
-        let candidates = [
-            "https://mycomic.com/comics?search=\(q)",
-            "https://mycomic.com/search?q=\(q)",
-        ]
-        fetchMyComicSearchURL(candidates, index: 0, completion: completion)
-    }
-
-    private func fetchMyComicSearchURL(_ urls: [String], index: Int, completion: @escaping ([MangaItem]?, String?) -> Void) {
-        guard index < urls.count else {
-            completion(nil, "MyComic 搜索暂不可用，可以在 Safari 里搜")
-            return
-        }
-        fetchText(urls[index], referer: "https://mycomic.com/") { [weak self] result in
-            guard let self = self else { return }
-            switch result {
-            case .success(let html):
-                let items = self.parseMyComicHome(html)
-                if items.isEmpty {
-                    self.fetchMyComicSearchURL(urls, index: index + 1, completion: completion)
-                } else {
-                    completion(items, nil)
-                }
-            case .failure:
-                self.fetchMyComicSearchURL(urls, index: index + 1, completion: completion)
-            }
-        }
-    }
+    // MARK: - MyComic 详情解析（首页/搜索已改走 MyComicWebScraper，见该文件）
 
     private func parseMyComicDetail(_ html: String, item: MangaItem) -> (chapters: [MangaChapter], item: MangaItem) {
         var enriched = item
@@ -898,8 +834,9 @@ final class MangaStore: ObservableObject {
             }
             title = decodeEntities(title.trimmingCharacters(in: .whitespacesAndNewlines))
             if title.isEmpty {
-                // 用地址 slug 当标题兜底
-                title = href.replacingOccurrences(of: "/mh-", with: "").replacingOccurrences(of: "/", with: "")
+                // 没拿到真实标题就跳过：不能用地址 slug 当标题，否则分类导航
+                // 链接（/mh-ranklist/、/mh-completed/ 等）会变成假漫画混进结果里。
+                continue
             }
             let detailURL = absolutize(href, base: "https://www.manben.com")
             items.append(MangaItem(id: "manben:\(href)", title: title, coverURL: cover.map { absolutize($0, base: "https://www.manben.com") }, author: nil, latestChapter: nil, synopsis: nil, detailURL: detailURL, source: 2))

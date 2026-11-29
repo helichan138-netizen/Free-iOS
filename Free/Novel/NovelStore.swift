@@ -1,12 +1,21 @@
 // NovelStore.swift —— 小说分区原生数据层（笔趣阁 / owlook小说）。
-// 2026-11-28 VM curl 实测（两个站都能从本机抓到 200）：
-// 全站 HTML 包在 html_b="..." base64 壳里，先解壳再解析；
-// 首页 GET https://shu9999.com/（跟随重定向到品牌首页，如 /AU文学/）→ “最近更新”表格；
-// 搜索 GET /<brand>/searchword?q=<关键词> → #book_list 里的 <li>；
-// 详情 GET /<brand>/<分类>/<id>/ → 嵌的 book={...} JSON（书名/作者/简介/章节数/点击量/url_cover/book_yun_path）；
-// 章节列表 GET /show_jsload_book_info/<book_yun_path> → JS 里 dstr="..."（base64 包百分号编码 JSON，
-// 解法：base64 解码 → percent-decode → JSON，chapter_list[{file_name, name, len}]，2025 章已验）；
-// 章节页 = 详情页 URL + file_name，正文在 <div class="entry-content"> 的 <p> 里（第 2088 章全文已验）。
+// 笔趣阁源 2026-11-29 换成 8tsw.com（shu9999.com 被用户手机代理整域拦了，App 侧修不了；
+// 8tsw 是经典笔趣阁模板站，服务端渲染 HTML、GBK 编码、无登录、无 Cloudflare、无 JS 验证，
+// 2026-11-29 VM curl 全链路已验）：
+// 搜索 GET https://www.8tsw.com/modules/article/search.php?searchkey=<GBK 编码关键词>
+//   （只认 GBK 编码，UTF-8 返回空页；只用 GET，POST 会超时）；
+//   结果行 <tr id="nr">：书名+链接在 <td class="odd"><a href="https://www.8tsw.com/{sort}_{book}/"> 里，
+//   作者是第 2 个 <td class="odd"> 的纯文本（第 1 个是书名格，第 3 个是更新日期），
+//   最新章节在第 1 个带链接的 <td class="even"> 里；
+// 首页 GET https://www.8tsw.com/，“最近更新小说列表”是 <ul><li> 结构（s1 分类 / s2 书名 / s3 最新章节 /
+//   s4 作者 / s5 日期），和搜索表不同结构，单独解析；首页表拿不到时空首页不报错（搜索是主入口）。
+// 详情 GET https://www.8tsw.com/{sort}_{book}/（如 /0_1/ = 大主宰）：书信息取 og meta
+//   （og:novel:book_name / author / image / description / latest_chapter_name / category / status），
+//   章节列表在 div#list > dl 里，<dd><a href="/{sort}_{book}/{chapter}.html">，/0_1/ 有 1567 章；
+// 章节正文 GET https://www.8tsw.com/{sort}_{book}/{chapter}.html，内容在 <div id="content"> 里，
+//   去标签即得，已验无广告。
+// 注意：8tsw 现代言情偏弱（搜“我磕了对家” 0 结果）；那类书走 owlook 源（经 biquge365），
+//   两个源合起来覆盖用户常看的书。
 // 搜索 /search?wd=<关键词> →.result_item（“源名--书名--作者” + 源站 host）；
 // 章节列表 /chapter?url=<源书URL>&novels_name=<书名> → 隐藏 input #content_url/#url/#novels_name，
 // 章节在 <dd><a href="<相对路径>"> 里；正文 /owllook_content?url=<源站host+相对路径>&name=<章名>&chapter_url=<书URL>&novels_name=<书名>，
@@ -64,7 +73,9 @@ private let novelQueryValueAllowed: CharacterSet = {
 
 final class NovelStore: ObservableObject {
     static let sourceNames = ["笔趣阁", "owlook小说"]
-    static let shu9999Host = "https://shu9999.com"
+    static let biqugeHost = "https://www.8tsw.com"
+    /// 旧名保留：NovelView 首页错误态的 Safari 兜底仍引用它（值已指向 8tsw）。
+    static let shu9999Host = biqugeHost
     static let owlookHost = "https://www.owlook.com.cn"
     /// iPhone UA（和 RecommendStore 同款；两个站都认这个）。
     static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1"
@@ -112,8 +123,6 @@ final class NovelStore: ObservableObject {
         return (0...2).contains(v) ? v : 1
     }()
 
-    /// 笔趣阁品牌（首页重定向后的路径段，如 AU文学；默认 AU文学，首页加载后更新）。
-    private var shu9999Brand = "AU文学"
     private var homeLoadedSource = -1
     private var fetchingHome = false
     /// 正在加载首页的源（切源后旧请求的回调直接丢弃）。
@@ -166,22 +175,23 @@ final class NovelStore: ObservableObject {
         homeError = nil
         let source = selectedSource
         if source == 0 {
-            getText(Self.shu9999Host + "/") { [weak self] html, finalURL in
+            getText(Self.biqugeHost + "/") { [weak self] html, _ in
                 guard let self = self else { return }
                 DispatchQueue.main.async {
                     guard self.selectedSource == source else { return }
                     self.fetchingHome = false
                     self.homeLoading = false
                     guard let html = html else {
-                        AppLog.log("小说首页失败 source=笔趣阁 url=\(Self.shu9999Host)/")
+                        AppLog.log("小说首页失败 source=笔趣阁 url=\(Self.biqugeHost)/")
                         self.homeError = "首页加载失败，点一下重试"
                         return
                     }
-                    if let finalURL = finalURL { self.updateShu9999Brand(from: finalURL)}
-                    let books = Self.parseShu9999Home(html)
+                    let books = Self.parseBiqugeHome(html)
                     if books.isEmpty {
+                        // 8tsw 首页最近更新表解析不到：不报错，空首页（搜索是主入口）。
                         AppLog.log("小说首页解析空 source=笔趣阁")
-                        self.homeError = "首页解析失败，可能是站点改版了"
+                        self.homeBooks = []
+                        self.homeLoadedSource = 0
                     } else {
                         self.homeBooks = books
                         self.homeLoadedSource = 0
@@ -213,15 +223,6 @@ final class NovelStore: ObservableObject {
         }
     }
 
-    /// 从首页重定向后的最终 URL 取品牌段（如 https://shu9999.com/AU文学/ → AU文学）。
-    private func updateShu9999Brand(from finalURL: String) {
-        guard let url = URL(string: finalURL) else { return }
-        let parts = url.path.split(separator: "/").map { String($0)}
-        if let first = parts.first, !first.isEmpty {
-            shu9999Brand = first
-        }
-    }
-
     // MARK: - 搜索
 
     /// 按当前源搜书名；空关键词直接回首页态。
@@ -236,13 +237,14 @@ final class NovelStore: ObservableObject {
         searchLoading = true
         searchError = nil
         searchResults = []
-        guard let encoded = q.addingPercentEncoding(withAllowedCharacters: novelQueryValueAllowed) else {
-            searchLoading = false
-            searchError = "关键词编码失败"
-            return
-        }
         if selectedSource == 0 {
-            let url = Self.shu9999Host + "/" + shu9999Brand + "/searchword?q=" + encoded
+            // 8tsw 搜索只认 GBK 编码的关键词（UTF-8 返回空页）。
+            guard let encoded = Self.gbkPercentEncode(q) else {
+                searchLoading = false
+                searchError = "关键词编码失败"
+                return
+            }
+            let url = Self.biqugeHost + "/modules/article/search.php?searchkey=" + encoded
             getText(url) { [weak self] html, _ in
                 guard let self = self else { return }
                 DispatchQueue.main.async {
@@ -253,7 +255,7 @@ final class NovelStore: ObservableObject {
                         self.searchError = "搜索失败，点一下重试"
                         return
                     }
-                    let books = Self.parseShu9999Search(html)
+                    let books = Self.parseBiqugeRows(html)
                     if books.isEmpty {
                         AppLog.log("小说搜索无结果 source=笔趣阁 q=\(q)")
                         self.searchError = "没搜到“\(q)”"
@@ -263,6 +265,11 @@ final class NovelStore: ObservableObject {
                 }
             }
         } else {
+            guard let encoded = q.addingPercentEncoding(withAllowedCharacters: novelQueryValueAllowed) else {
+                searchLoading = false
+                searchError = "关键词编码失败"
+                return
+            }
             let url = Self.owlookHost + "/search?wd=" + encoded
             getText(url) { [weak self] html, _ in
                 guard let self = self else { return }
@@ -315,8 +322,8 @@ final class NovelStore: ObservableObject {
         detailLoading = true
         if detailChapters.isEmpty { detailError = nil}
         if book.source == 0 {
-            // 笔趣阁：详情页 → book_yun_path → 章节列表 JS。
-            getText(book.detailURL) { [weak self] html, finalURL in
+            // 笔趣阁（8tsw）：详情页一次拉完书信息（og meta）+ 章节列表（div#list > dl）。
+            getText(book.detailURL) { [weak self] html, _ in
                 guard let self = self else { return }
                 guard let html = html else {
                     DispatchQueue.main.async {
@@ -326,11 +333,12 @@ final class NovelStore: ObservableObject {
                     }
                     return
                 }
-                let detailURL = finalURL ?? book.detailURL
-                let parsed = Self.parseShu9999Detail(html, detailURL: detailURL)
-                if let updated = parsed.book {
-                    DispatchQueue.main.async {
-                        // 只合并字段，不换 id：id 是进度/缓存的 key，必须稳定（详情页重定向后 URL 会变品牌）。
+                let (parsedBook, chapters) = Self.parseBiqugeDetail(html, detailURL: book.detailURL, book: book)
+                DispatchQueue.main.async {
+                    guard self.selectedBook?.id == book.id else { return }
+                    self.detailLoading = false
+                    if let updated = parsedBook {
+                        // 只合并字段，不换 id：id 是进度/缓存的 key，必须稳定。
                         if var current = self.selectedBook, current.id == book.id {
                             current.intro = updated.intro
                             current.latestChapter = updated.latestChapter ?? current.latestChapter
@@ -342,32 +350,11 @@ final class NovelStore: ObservableObject {
                             self.selectedBook = current
                         }
                     }
-                }
-                guard let yunPath = parsed.yunPath else {
-                    DispatchQueue.main.async {
-                        guard self.selectedBook?.id == book.id else { return }
-                        self.detailLoading = false
+                    if chapters.isEmpty {
                         if self.detailChapters.isEmpty { self.detailError = "章节列表解析失败，可能是站点改版了"}
-                    }
-                    return
-                }
-                let jsURL = Self.shu9999Host + "/show_jsload_book_info/" + yunPath
-                self.getText(jsURL) { [weak self] js, _ in
-                    guard let self = self else { return }
-                    DispatchQueue.main.async {
-                        guard self.selectedBook?.id == book.id else { return }
-                        self.detailLoading = false
-                        guard let js = js else {
-                            if self.detailChapters.isEmpty { self.detailError = "章节列表加载失败，点一下重试"}
-                            return
-                        }
-                        let chapters = Self.parseShu9999ChapterList(js, book: book, detailURL: detailURL)
-                        if chapters.isEmpty {
-                            if self.detailChapters.isEmpty { self.detailError = "章节列表解析失败，可能是站点改版了"}
-                        } else {
-                            self.detailChapters = chapters
-                            self.saveChapterCache(bookId: book.id, chapters: chapters)
-                        }
+                    } else {
+                        self.detailChapters = chapters
+                        self.saveChapterCache(bookId: book.id, chapters: chapters)
                     }
                 }
             }
@@ -460,7 +447,7 @@ final class NovelStore: ObservableObject {
                 }
                 let paragraphs: [String]
                 if let book = self.selectedBook, book.source == 0 {
-                    paragraphs = Self.parseShu9999Chapter(html)
+                    paragraphs = Self.parseBiqugeChapter(html)
                 } else {
                     paragraphs = Self.parseOwlookContent(html)
                 }
@@ -581,31 +568,6 @@ extension NovelStore {
         }
     }
 
-    /// 笔趣阁全站包在 html_b="..." base64 壳里：提出来解码；不是壳就原样返回。
-    static func unwrapShu9999(_ html: String) -> String {
-        guard let start = html.range(of: "html_b=\"") else { return html }
-        let after = html[start.upperBound...]
-        guard let end = after.firstIndex(of: "\"") else { return html }
-        let b64 = String(after[after.startIndex..<end])
-        if let decoded = decodeBase64Tolerant(b64), !decoded.isEmpty {
-            return decoded
-        }
-        return html
-    }
-
-    /// 容错 base64 解码：去空白、补 =，解出 UTF-8 文本。
-    static func decodeBase64Tolerant(_ s: String) -> String? {
-        var cleaned = s.replacingOccurrences(of: "\n", with: "")
-            .replacingOccurrences(of: "\r", with: "")
-            .replacingOccurrences(of: " ", with: "")
-        let remainder = cleaned.count % 4
-        if remainder > 0 {
-            cleaned += String(repeating: "=", count: 4 - remainder)
-        }
-        guard let data = Data(base64Encoded: cleaned, options: .ignoreUnknownCharacters) else { return nil }
-        return String(data: data, encoding: .utf8)
-    }
-
     /// 去掉 HTML 注释（免得解析抓到注释里的旧链接）。
     static func stripHTMLComments(_ html: String) -> String {
         guard let re = try? NSRegularExpression(pattern: "<!--[\\s\\S]*?-->", options: []) else { return html }
@@ -676,39 +638,6 @@ extension NovelStore {
         return v.isEmpty ? nil : v
     }
 
-    /// 从指定位置起做花括号配对，提一段 JSON（跳过字符串里的括号和转义）。
-    static func extractJSONObject(from text: String, startingAt start: String.Index) -> String? {
-        var depth = 0
-        var inString = false
-        var escaped = false
-        var i = start
-        while i < text.endIndex {
-            let c = text[i]
-            if inString {
-                if escaped {
-                    escaped = false
-                } else if c == "\\" {
-                    escaped = true
-                } else if c == "\"" {
-                    inString = false
-                }
-            } else {
-                if c == "\"" {
-                    inString = true
-                } else if c == "{" {
-                    depth += 1
-                } else if c == "}" {
-                    depth -= 1
-                    if depth == 0 {
-                        return String(text[start...i])
-                    }
-                }
-            }
-            i = text.index(after: i)
-        }
-        return nil
-    }
-
     /// 按 id 提一个 <div> 的 innerHTML（配对计数，里面有嵌套 div 也不怕）。
     static func extractDivById(_ html: String, id: String) -> String? {
         guard let idRange = html.range(of: "id=\"" + id + "\"") else { return nil }
@@ -763,185 +692,192 @@ extension NovelStore {
     }
 }
 
-// MARK: - 笔趣阁解析（shu9999.com）
+// MARK: - 笔趣阁解析（8tsw.com）
 
 extension NovelStore {
-    /// 首页“最近更新”表格：每行 = 分类 / 书名+详情链接 / 最新章节名。
-    /// 行样例：<td><a class="type" href="/AU文学/轻/">「轻」</a></td>
-    ///   <td class="book-title-cell"><a href="/AU文学/轻/427389/">《宅魔女》</a></td>
-    ///   <td><a class="chapter hidden-xs" href="...">1564.婚前密谋</a></td>
-    static func parseShu9999Home(_ rawHtml: String) -> [NovelBook] {
-        let html = stripHTMLComments(unwrapShu9999(rawHtml))
-        let rows = regexGroups(html, pattern: #"<td><a class="type"[^>]*>「([^<]*)」</a></td>[\s\S]*?<td class="book-title-cell"><a href="([^"]+)">《([^<]*)》</a></td>[\s\S]*?<td><a class="chapter[^>]*>([^<]*)</a></td>"#)
+    /// 关键词转 GBK 字节再百分号编码：8tsw 搜索只认 GBK 编码的关键词（UTF-8 返回空页）。
+    /// 用 GB18030 编码（0x80000632，GBK 超集；GBK 字符集内的字编出来和 GBK 一致）。
+    /// 如“大主宰”→ %B4%F3%D6%F7%D4%D7；ASCII 字母数字及 - . _ ~ 原样保留。
+    static func gbkPercentEncode(_ s: String) -> String? {
+        let gbk = String.Encoding(rawValue: 0x80000632) // kCFStringEncodingGB_18030_2000
+        guard let data = s.data(using: gbk) else { return nil }
+        var out = ""
+        out.reserveCapacity(data.count * 3)
+        for b in data {
+            if (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A)
+                || b == 0x2D || b == 0x2E || b == 0x5F || b == 0x7E {
+                out += String(decoding: [b], as: UTF8.self)
+            } else {
+                out += String(format: "%%%02X", b)
+            }
+        }
+        return out
+    }
+
+    /// 取 og meta 标签的 content（兼容 property 在前 / content 在前两种写法）。
+    static func ogMeta(_ html: String, property: String) -> String? {
+        if let v = regexFirst(html, pattern: #"<meta[^>]*property=""# + property + #""[^>]*content="([^"]*)""#) { return v }
+        return regexFirst(html, pattern: #"<meta[^>]*content="([^"]*)"[^>]*property=""# + property + #"""#)
+    }
+
+    /// 首页“最近更新小说列表”：<li> 行，s1 分类 / s2 书名+链接 / s3 最新章节 / s4 作者 / s5 日期。
+    /// 行样例：<li><span class="s1">[穿越小说]</span>
+    ///   <span class="s2"><a href="https://www.8tsw.com/157_157504/">九龙夺嫡，这江山朕不坐</a></span>
+    ///   <span class="s3"><a href="/157_157504/67127549.html">第1762章 来了就打</a></span>
+    ///   <span class="s4">不问岁月任风歌</span><span class="s5">11-29</span></li>
+    /// 注意：首页最近更新不是搜索用的 <tr id="nr"> 表结构，单独解析。
+    static func parseBiqugeHome(_ html: String) -> [NovelBook] {
+        let clean = stripHTMLComments(html)
+        guard let listHTML = between(clean, startMarker: "最近更新小说列表", endMarker: "</ul>") else { return [] }
+        let items = regexGroups(listHTML, pattern: #"(<li>[\s\S]*?</li>)"#)
         var books: [NovelBook] = []
         var seen = Set<String>()
-        for g in rows {
-            guard g.count >= 4 else { continue }
-            let category = g[0].trimmingCharacters(in: .whitespacesAndNewlines)
-            let href = g[1]
-            let title = g[2].trimmingCharacters(in: .whitespacesAndNewlines)
-            let latest = g[3].trimmingCharacters(in: .whitespacesAndNewlines)
+        for item in items {
+            guard let block = item.first else { continue }
+            let links = regexGroups(block, pattern: #"<span class="s2"><a href="([^"]+)"[^>]*>([^<]{1,80})</a></span>"#)
+            guard let cell = links.first, cell.count >= 2 else { continue }
+            let title = decodeHTMLEntities(cell[1]).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !title.isEmpty else { continue }
-            let detailURL = absoluteURL(href, base: shu9999Host + "/")
+            let detailURL = absoluteURL(cell[0], base: biqugeHost + "/")
             if seen.contains(detailURL) { continue }
             seen.insert(detailURL)
+            let category = regexFirst(block, pattern: #"<span class="s1">\[([^]]*)\]</span>"#)
+            let latest = regexFirst(block, pattern: #"<span class="s3"><a[^>]*>([^<]{1,120})</a></span>"#)
+                .map { decodeHTMLEntities($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            let author = regexFirst(block, pattern: #"<span class="s4">([^<]{1,40})</span>"#) ?? ""
             books.append(NovelBook(
                 id: detailURL,
                 title: title,
-                author: "",
+                author: decodeHTMLEntities(author).trimmingCharacters(in: .whitespacesAndNewlines),
                 coverURL: nil,
-                category: category.isEmpty ? nil : category,
-                latestChapter: latest.isEmpty ? nil : latest,
+                category: category,
+                latestChapter: (latest ?? "").isEmpty ? nil : latest,
                 chapterCount: nil,
                 detailURL: detailURL,
                 source: 0,
                 intro: nil,
                 hot: nil
             ))
+            if books.count >= 60 { break }
         }
         return books
     }
 
-    /// 搜索页 #book_list 的 <li>：封面 / 书名 / 作者 / 点击量 / 章节数量 / 详情链接。
-    /// 块样例：<div class="book-img"><a href="/笔趣阁1/女生频道/757549/">
-    ///   <img width="75" height="100" alt="仙逆" src="/img_io_read/biziqu/757549/cover.jpg.css"></a></div>
-    ///   <div class="book-info"><h3><a href="...">《仙逆》</a></h3>
-    ///   <p class="author">作者：<span class="class_author">耳根</span></p>
-    ///   <p class="author">点击量：6167060</p><p class="author">章节数量：2164</p>
-    static func parseShu9999Search(_ rawHtml: String) -> [NovelBook] {
-        let html = stripHTMLComments(unwrapShu9999(rawHtml))
-        guard let listHTML = between(html, startMarker: "id=\"book_list\"", endMarker: "</ul>") else { return [] }
-        let items = regexGroups(listHTML, pattern: #"(<li>[\s\S]*?</li>)"#)
+    /// 搜索结果表：每行 <tr id="nr">，6 列 = 书名 / 最新章节 / 作者 / 字数 / 更新 / 状态。
+    /// 行样例：<td class="odd"><a href="https://www.8tsw.com/147_147895/">大主宰：虫噬大千</a></td>
+    ///   <td class="even"><a href="/147_147895/64047993.html">第七十九章 一剑之战</a></td>
+    ///   <td class="odd">知远行</td><td class="even">753K</td>
+    ///   <td class="odd" align="center">23-11-12</td><td class="even" align="center">连载</td>
+    /// 作者是第 2 个 <td class="odd">（第 1 个是书名格，第 3 个是更新日期）；
+    /// 最新章节是第 1 个带链接的 <td class="even">。搜“大主宰” 22 行已验。
+    static func parseBiqugeRows(_ html: String) -> [NovelBook] {
+        let clean = stripHTMLComments(html)
+        let rows = regexGroups(clean, pattern: #"<tr id="nr">([\s\S]*?)</tr>"#)
         var books: [NovelBook] = []
         var seen = Set<String>()
-        for item in items {
-            guard let block = item.first else { continue }
-            guard let href = regexFirst(block, pattern: #"<div class="book-img">[\s\S]*?<a href="([^"]+)""#),
-                  let titleRaw = regexFirst(block, pattern: #"《([^<]{1,60})》"#) else { continue }
-            let title = titleRaw.trimmingCharacters(in: .whitespacesAndNewlines)
-            let detailURL = absoluteURL(href, base: shu9999Host + "/")
+        for row in rows {
+            guard let block = row.first else { continue }
+            let titleCells = regexGroups(block, pattern: #"<td class="odd"><a href="([^"]+)"[^>]*>([^<]{1,80})</a></td>"#)
+            guard let cell = titleCells.first, cell.count >= 2 else { continue }
+            let title = decodeHTMLEntities(cell[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !title.isEmpty else { continue }
+            let detailURL = absoluteURL(cell[0], base: biqugeHost + "/")
             if seen.contains(detailURL) { continue }
             seen.insert(detailURL)
-            let author = regexFirst(block, pattern: #"作者：<span class="class_author">([^<]*)</span>"#) ?? ""
-            let coverRel = regexFirst(block, pattern: #"<img[^>]*src="([^"]+)""#)
-            let coverURL = coverRel.map { absoluteURL($0, base: shu9999Host + "/") }
-            var chapterCount: Int? = nil
-            if let n = regexFirst(block, pattern: #"章节数量：(\d+)"#) { chapterCount = Int(n) }
-            let hot = regexFirst(block, pattern: #"点击量：(\d+)"#).map { $0 + "次点击" }
-            let category = regexFirst(block, pattern: #"<a style="border: 1px solid[^>]*>([^<]+)</a>"#)
+            let oddCells = regexGroups(block, pattern: #"<td class="odd"[^>]*>([\s\S]*?)</td>"#)
+            var author = ""
+            if oddCells.count >= 2, let raw = oddCells[1].first {
+                author = decodeHTMLEntities(stripTags(raw)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let evenLinks = regexGroups(block, pattern: #"<td class="even"><a href="[^"]+"[^>]*>([^<]{1,120})</a></td>"#)
+            let latest = evenLinks.first?.first.map { decodeHTMLEntities($0).trimmingCharacters(in: .whitespacesAndNewlines) }
             books.append(NovelBook(
                 id: detailURL,
                 title: title,
                 author: author,
-                coverURL: coverURL,
-                category: category,
-                latestChapter: nil,
-                chapterCount: chapterCount,
+                coverURL: nil,
+                category: nil,
+                latestChapter: (latest ?? "").isEmpty ? nil : latest,
+                chapterCount: nil,
                 detailURL: detailURL,
                 source: 0,
                 intro: nil,
-                hot: hot
+                hot: nil
             ))
-            if books.count >= 50 { break }
+            if books.count >= 60 { break }
         }
         return books
     }
 
-    /// 详情页：嵌的 book={...} JSON（书名/作者/简介/章节数/点击量/url_cover/book_yun_path）。
-    /// 返回更新后的书和章节列表 JS 用的 yunPath（形如 auwxw/403796/book.json）。
-    static func parseShu9999Detail(_ rawHtml: String, detailURL: String) -> (book: NovelBook?, yunPath: String?) {
-        let html = stripHTMLComments(unwrapShu9999(rawHtml))
-        guard let bookRange = html.range(of: "book={"),
-              let braceStart = html.range(of: "{", range: bookRange.upperBound..<html.endIndex),
-              let jsonText = extractJSONObject(from: html, startingAt: braceStart.lowerBound),
-              let jsonData = jsonText.data(using: .utf8),
-              let obj = (try? JSONSerialization.jsonObject(with: jsonData, options: [])) as? [String: Any] else {
-            return (nil, nil)
-        }
-        let title = (obj["book_name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return (nil, nil) }
-        let author = (obj["author"] as? String) ?? ""
-        let intro = (obj["intro"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let chapterCount = obj["chapter_count"] as? Int
-        var hot: String? = nil
-        if let h = obj["hot"] as? Int, h > 0 { hot = "\(h)次点击" }
-        let category = obj["type_name"] as? String
-        let latest = obj["last_chapter_name"] as? String
+    /// 详情页（一次拉完）：书信息取 og meta，章节列表取 div#list > dl。
+    /// og 样例：og:novel:book_name=大主宰 / author=天蚕土豆 / image=http://www.8tsw.com/files/article/image/0/1/1s.jpg
+    ///   / description=简介 / latest_chapter_name=第一千五百五十一章 邪神陨落（大结局） / category=玄幻小说 / status=连载。
+    /// 章节行：<dd><a href="/0_1/1.html">第一章 北灵院</a></dd>（/0_1/ 共 1567 章已验）。
+    /// 封面 og:image 是 http 链接，升成 https（App 内不走明文 http）。
+    static func parseBiqugeDetail(_ html: String, detailURL: String, book: NovelBook) -> (book: NovelBook?, chapters: [NovelChapter]) {
+        let clean = stripHTMLComments(html)
+        let title = ogMeta(clean, property: "og:novel:book_name")
+            .map { decodeHTMLEntities($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        guard !title.isEmpty else { return (nil, []) }
+        let author = ogMeta(clean, property: "og:novel:author")
+            .map { decodeHTMLEntities($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        let intro = stripTags(ogMeta(clean, property: "og:description") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let latest = ogMeta(clean, property: "og:novel:latest_chapter_name")
+            .map { decodeHTMLEntities($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+        let category = ogMeta(clean, property: "og:novel:category")
+            .map { decodeHTMLEntities($0).trimmingCharacters(in: .whitespacesAndNewlines) }
         var coverURL: String? = nil
-        if let imgSrc = regexFirst(html, pattern: #"<img width="150"[^>]*src="([^"]+)""#) {
-            coverURL = absoluteURL(imgSrc, base: shu9999Host + "/")
-        } else if let cover = obj["url_cover"] as? String, !cover.isEmpty {
-            coverURL = shu9999Host + "/img_io_read/" + cover + ".css"
+        if let img = ogMeta(clean, property: "og:image")?.trimmingCharacters(in: .whitespacesAndNewlines), !img.isEmpty {
+            var cover = img
+            if cover.hasPrefix("http://") { cover = "https://" + String(cover.dropFirst(7)) }
+            coverURL = cover
         }
-        let book = NovelBook(
+        var chapters: [NovelChapter] = []
+        if let listHTML = extractDivById(clean, id: "list") {
+            let rows = regexGroups(listHTML, pattern: #"<dd>\s*<a href="([^"]+)"[^>]*>([^<]{1,120})</a></dd>"#)
+            var seen = Set<String>()
+            for g in rows {
+                guard g.count >= 2 else { continue }
+                let href = g[0]
+                let name = decodeHTMLEntities(g[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty, !seen.contains(href) else { continue }
+                seen.insert(href)
+                chapters.append(NovelChapter(
+                    id: book.id + "#\(chapters.count)",
+                    index: chapters.count,
+                    title: name,
+                    url: absoluteURL(href, base: biqugeHost + "/"),
+                    length: nil
+                ))
+            }
+        }
+        let parsed = NovelBook(
             id: detailURL,
             title: title,
             author: author,
             coverURL: coverURL,
             category: category,
             latestChapter: latest,
-            chapterCount: chapterCount,
+            chapterCount: chapters.isEmpty ? nil : chapters.count,
             detailURL: detailURL,
             source: 0,
-            intro: (intro ?? "").isEmpty ? nil : intro,
-            hot: hot
+            intro: intro.isEmpty ? nil : intro,
+            hot: nil
         )
-        let yunPath = obj["book_yun_path"] as? String
-        return (book, yunPath)
+        return (parsed, chapters)
     }
 
-    /// 章节列表 JS：dstr="..." → base64 解码 → percent-decode → JSON，
-    /// chapter_list[{file_name, name, len}]；章节 URL = 详情页 URL + file_name。
-    /// JS 尾部原样：window['book_data']= JSON.parse(decodeURIComponent(window.atob(dstr)));
-    static func parseShu9999ChapterList(_ js: String, book: NovelBook, detailURL: String) -> [NovelChapter] {
-        guard let b64 = regexFirst(js, pattern: #"dstr="([^"]+)""#),
-              let pct = decodeBase64Tolerant(b64),
-              let jsonText = pct.removingPercentEncoding,
-              let jsonData = jsonText.data(using: .utf8),
-              let obj = (try? JSONSerialization.jsonObject(with: jsonData, options: [])) as? [String: Any],
-              let list = obj["chapter_list"] as? [[String: Any]] else { return [] }
-        var base = detailURL
-        if !base.hasSuffix("/") { base += "/" }
-        var chapters: [NovelChapter] = []
-        for (i, c) in list.enumerated() {
-            guard let fileName = c["file_name"] as? String, !fileName.isEmpty,
-                  let name = c["name"] as? String, !name.isEmpty else { continue }
-            chapters.append(NovelChapter(
-                id: book.id + "#\(i)",
-                index: i,
-                title: name,
-                url: base + fileName,
-                length: c["len"] as? Int
-            ))
-        }
-        return chapters
-    }
-
-    /// 章节正文页：<div class="entry-content"> 里的 <p> 段落。
-    /// 兜底：entry-content 找不到时试 id="content" / class="showtxt"。
-    static func parseShu9999Chapter(_ rawHtml: String) -> [String] {
-        let html = stripHTMLComments(unwrapShu9999(rawHtml))
-        var inner: String? = nil
-        if let entry = between(html, startMarker: "<div class=\"entry-content\">", endMarker: "</div>") {
-            inner = entry
-        } else if let content = extractDivById(html, id: "content") {
-            inner = content
-        } else if let show = between(html, startMarker: "class=\"showtxt\"", endMarker: "</div>") {
-            inner = show
-        }
-        guard let body = inner else { return [] }
-        let paras = regexGroups(body, pattern: #"<p[^>]*>([\s\S]*?)</p>"#)
+    /// 章节正文页：<div id="content"> 里的段落（<br/> 分隔，已验无广告）。
+    /// 行样例：段落以 &nbsp; 缩进开头，stripTags 会把 <br/> 换行、&nbsp; 解成空格。
+    static func parseBiqugeChapter(_ html: String) -> [String] {
+        guard let inner = extractDivById(stripHTMLComments(html), id: "content") else { return [] }
+        let text = stripTags(inner)
         var out: [String] = []
-        for g in paras {
-            guard let raw = g.first else { continue }
-            let text = stripTags(raw).trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty { continue }
-            out.append(text)
-        }
-        // 有的章用 <br> 分段、没有 <p>：退回按 <br> 切。
-        if out.isEmpty {
-            let text = stripTags(body)
-            out = text.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        for line in text.split(separator: "\n") {
+            let t = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.isEmpty { continue }
+            out.append(t)
         }
         return out
     }

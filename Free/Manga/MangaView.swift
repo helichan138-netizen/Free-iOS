@@ -77,12 +77,13 @@ enum MangaImageCache {
             completion(nil)
             return
         }
-        // Komiic 封面/章节图在 public.komiic.com 上：用户手机分流代理连不上
-        // 该域名（日志 status=0，连 HTTP 响应都没有），封面全挂。改走
-        // images.weserv.nl 图片代理（VM 实测 200，可正常出图）；缓存 key
-        // 仍用原始 urlString，图本身不变。非 Komiic 图不受影响。
+        // Komiic 封面/章节图在 public.komiic.com 上、漫本封面/章节图在
+        // *.cdndm5.com 上：用户手机分流代理连不上这两个域名（日志 status=0，
+        // 连 HTTP 响应都没有），封面全挂。改走 images.weserv.nl 图片代理
+        // （VM 实测 200，可正常出图）；缓存 key 仍用原始 urlString，图本身不变。
         var fetchURL = url
-        if url.host == "public.komiic.com",
+        let blockedImageHost = url.host == "public.komiic.com" || (url.host?.hasSuffix(".cdndm5.com") == true)
+        if blockedImageHost,
            let proxy = URL(string: "https://images.weserv.nl/?url=" + url.host! + url.path) {
             fetchURL = proxy
         }
