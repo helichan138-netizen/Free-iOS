@@ -11,9 +11,8 @@ private let NOVEL_ACCENT = SECTION_COLORS[2]
 struct NovelView: View {
     @ObservedObject var store: NovelStore
     let onHomeClick: () -> Void
-    /// 解析失败时“用网页版打开”走 App 内 WebView（父代理接线，不传则只显示 Safari）。
+    /// 解析失败时“用网页版打开”走 App 内 WebView（父代理接线）。小说区不跳 Safari。
     let onOpenWeb: ((String) -> Void)?
-    @Environment(\.openURL) private var openURL
     /// 搜索框焦点：提交搜索后收起键盘（输入框缩回）。
     @FocusState private var searchFocused: Bool
 
@@ -352,7 +351,7 @@ struct NovelView: View {
         .cornerRadius(6)
     }
 
-    /// 错误态：提示 + 重试 + 可选的“在 Safari 中打开”。
+    /// 错误态：提示 + 重试 + 可选的“用网页版打开”（App 内 WebView，不跳 Safari）。
     private func errorView(message: String, retry: @escaping () -> Void, safariURL: String?) -> some View {
         VStack(spacing: 16) {
             Image(systemName: "exclamationmark.triangle")
@@ -372,14 +371,8 @@ struct NovelView: View {
                     .cornerRadius(8)
             }
             .buttonStyle(.plain)
-            if let safariURL = safariURL, let url = URL(string: safariURL) {
-                Button(action: { openURL(url) }) {
-                    Text("在 Safari 中打开")
-                        .font(.system(size: 14))
-                        .foregroundColor(NOVEL_ACCENT)
-                }
-                .buttonStyle(.plain)
-            }
+            // 注意：小说区不再提供“在 Safari 中打开”（用户 2026-11-30 报笔趣阁1跳手机浏览器）；
+            // 解析失败一律走 App 内 WebView（“用网页版打开”），不跳出 App。
             if let onOpenWeb = onOpenWeb, let safariURL = safariURL {
                 Button(action: { onOpenWeb(safariURL) }) {
                     Text("用网页版打开")
@@ -472,9 +465,10 @@ struct NovelView: View {
                         .cornerRadius(8)
                 }
                 .buttonStyle(.plain)
-                if let url = URL(string: book.detailURL) {
-                    Button(action: { openURL(url) }) {
-                        Text("在 Safari 中打开")
+                // 书详情页也不再跳 Safari（用户 2026-11-30 报笔趣阁1跳手机浏览器）；改走 App 内 WebView。
+                if let onOpenWeb = onOpenWeb {
+                    Button(action: { onOpenWeb(book.detailURL) }) {
+                        Text("用网页版打开")
                             .font(.system(size: 14))
                             .foregroundColor(NOVEL_ACCENT)
                             .padding(.horizontal, 14)
