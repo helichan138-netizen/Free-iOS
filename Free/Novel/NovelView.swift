@@ -141,6 +141,20 @@ struct NovelView: View {
         }
     }
 
+    /// 提交搜索：owlook（源 0）是网页版源——原生搜到的书点进去是原生详情页，
+    /// 章节要从源站（biquge365 等）拉，原生解析失败就 0 章（用户 2026-11-30 报
+    /// “怎么OW又变原生了？加载不了”）；所以 owlook 的搜索直接进网页版搜索
+    ///（跟点源芯片一致），其余源走原生搜索。
+    private func submitSearch(_ query: String) {
+        searchFocused = false
+        if store.selectedSource == 0 {
+            let q = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+            onOpenWeb?(NovelStore.owlookHost + "/search?wd=" + q)
+        } else {
+            store.search(query)
+        }
+    }
+
     /// 搜索框：回车或点“搜索”触发；有字时显示清除键；搜索态显示“取消”。
     private var searchBar: some View {
         HStack(spacing: 8) {
@@ -151,7 +165,7 @@ struct NovelView: View {
                     .foregroundColor(TEXT)
                     .submitLabel(.search)
                     .focused($searchFocused)
-                    .onSubmit { searchFocused = false; store.search(store.searchQuery) }
+                    .onSubmit { submitSearch(store.searchQuery) }
                 if !store.searchQuery.isEmpty {
                     Button(action: { store.searchQuery = "" }) {
                         Image(systemName: "xmark.circle.fill")
@@ -172,7 +186,7 @@ struct NovelView: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                Button(action: { searchFocused = false; store.search(store.searchQuery) }) {
+                Button(action: { submitSearch(store.searchQuery) }) {
                     Text("搜索")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(Color(hex: 0xFF05060F))
@@ -211,7 +225,7 @@ struct NovelView: View {
                     .progressViewStyle(CircularProgressViewStyle(tint: NOVEL_ACCENT))
                     .padding(.top, 32)
             } else if let err = store.searchError {
-                errorView(message: err, retry: { store.search(store.searchQuery) }, safariURL: nil)
+                errorView(message: err, retry: { submitSearch(store.searchQuery) }, safariURL: nil)
             } else {
                 ForEach(store.searchResults) { book in
                     bookRow(book)
@@ -233,7 +247,7 @@ struct NovelView: View {
                     .foregroundColor(SUBTITLE)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 ForEach(Array(store.hotSearches.enumerated()), id: \.offset) { rank, title in
-                    Button(action: { store.search(title) }) {
+                    Button(action: { submitSearch(title) }) {
                         HStack {
                             Text("\(rank + 1)")
                                 .font(.system(size: 14, weight: .bold))
