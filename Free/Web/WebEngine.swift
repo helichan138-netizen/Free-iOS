@@ -88,6 +88,14 @@ final class WebEngine: NSObject, ObservableObject {
 
     private var contentRuleList: WKContentRuleList?
 
+    /// 键盘通知观察者（AppState 同款 block 写法）：键盘弹起时给 WebView
+    /// 底部留出键盘高度，免得网页里的输入框被键盘盖住（owlook 搜索，
+    /// 5f04be9 的 JS scrollIntoView 在真机上没生效——没调 contentInset 时
+    /// scrollIntoView 的“中间”是含键盘区的整页中间，仍可能落在键盘后；
+    /// 原生 contentInset 是标准做法，与 JS 互补）。
+    private var keyboardShowObserver: NSObjectProtocol?
+    private var keyboardHideObserver: NSObjectProtocol?
+
     // MARK: - 初始化
 
     override init() {
@@ -125,6 +133,25 @@ final class WebEngine: NSObject, ObservableObject {
         webView.uiDelegate = self
         contentController.add(self, name: "moonTVNative")
 
+        // 键盘弹起/收起：调 WebView 滚动区的底部留白（MineView 同款通知名，
+        // 键盘高度取 keyboardFrameEndUserInfoKey）。
+        keyboardShowObserver = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let self = self else { return }
+            if let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+                let height = frame.height
+                self.webView.scrollView.contentInset.bottom = height
+                self.webView.scrollView.verticalScrollIndicatorInsets.bottom = height
+            }
+        }
+        keyboardHideObserver = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardWillHideNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.webView.scrollView.contentInset.bottom = 0
+            self?.webView.scrollView.verticalScrollIndicatorInsets.bottom = 0
+        }
+
         // 广告拦截第 ① 层：编译 WKContentRuleList 并挂载。
         let json = AdBlocker.buildContentBlockerJSON()
         WKContentRuleListStore.default().compileContentRuleList(
@@ -141,6 +168,12 @@ final class WebEngine: NSObject, ObservableObject {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "moonTVNative")
         if let list = contentRuleList {
             webView.configuration.userContentController.remove(list)
+        }
+        if let keyboardShowObserver = keyboardShowObserver {
+            NotificationCenter.default.removeObserver(keyboardShowObserver)
+        }
+        if let keyboardHideObserver = keyboardHideObserver {
+            NotificationCenter.default.removeObserver(keyboardHideObserver)
         }
     }
 
