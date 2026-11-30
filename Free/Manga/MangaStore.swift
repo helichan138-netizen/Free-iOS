@@ -1,6 +1,8 @@
 // MangaStore.swift —— 漫画分区数据层（原生浏览 + 原生图片阅读器）。
-// 两个源：MyComic、Komiic。Kindle漫画（kzo.moe）已删（用户 2026-11-29：不要这个源）。
-// 漫本漫画（manben.com）已删（用户 2026-11-30：不要漫本了）。
+// 三个源：MyComic、Komiic、漫本漫画。Kindle漫画（kzo.moe）已删（用户 2026-11-29：不要这个源）。
+// 漫本漫画（manben.com）：用户 2026-11-30 17:38 说能用，加回网页版（只走 WebView，
+// 不走原生解析）；其封面图在 *.cdndm5.com（iPhone 分流代理拦），WebView 里由
+// WebJS.blockedImageProxyJS 经 images.weserv.nl 绕过（VM 已验通）。
 // 2026-11-30 曾验 CopyManga（拷贝漫画）与 YoYoManga（COLAMANGA）：
 // CopyManga 搜索 API 通、封面能出，但详情/章节/正文 API 全回 "error"
 // （copy4000/copy5000/mangacopy 三镜像、双 UUID 均如此），做不成原生源，未接入；
@@ -63,15 +65,18 @@ struct MangaPageImage: Identifiable, Codable {
 enum MangaSource: Int, CaseIterable {
     case mycomic = 0
     case komiic = 1
+    case manben = 2
 
-    static let names = ["MyComic", "Komiic"]
+    static let names = ["MyComic", "Komiic", "漫本漫画"]
     static let baseURLs = [
         "https://mycomic.com",
         "https://komiic.cc",
+        "https://www.manben.com",
     ]
     static let homeURLs = [
         "https://mycomic.com/",
         "https://komiic.cc/",
+        "https://www.manben.com/",
     ]
 
     var name: String { Self.names[rawValue] }
@@ -294,6 +299,7 @@ final class MangaStore: ObservableObject {
     var currentSearchURL: String {
         switch selectedSource {
         case 0: return "https://mycomic.com/comics?sort=-update"
+        case 2: return "https://www.manben.com/"
         default: return "https://komiic.cc/"
         }
     }
@@ -354,8 +360,8 @@ final class MangaStore: ObservableObject {
         case 1:
             fetchKomiicHome(completion: done)
         default:
-            // MyComic 不走原生（点源直接进网页版），到这里说明被误调，给一句提示。
-            done(nil, "MyComic 请用网页版打开")
+            // MyComic / 漫本不走原生（点源直接进网页版），到这里说明被误调，给一句提示。
+            done(nil, "该源请用网页版打开")
         }
     }
 
@@ -393,8 +399,8 @@ final class MangaStore: ObservableObject {
         case 1:
             fetchKomiicSearch(keyword: keyword, completion: done)
         default:
-            // MyComic 不走原生（点源直接进网页版），到这里说明被误调，给一句提示。
-            done(nil, "MyComic 请用网页版打开")
+            // MyComic / 漫本不走原生（点源直接进网页版），到这里说明被误调，给一句提示。
+            done(nil, "该源请用网页版打开")
         }
     }
 

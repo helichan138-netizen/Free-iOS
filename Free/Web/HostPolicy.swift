@@ -78,13 +78,14 @@ enum HostPolicy {
 
     // MARK: - 各分区 host（内置 + 自定义）
 
-    /// 漫画：MyComic、Komiic
+    /// 漫画：MyComic、Komiic、漫本漫画（2026-11-30 加回网页版）
     /// + 包子漫画/追光影视（cn.baozimh.com / cn.twbzmg.com）与 G站漫画
     /// （godamh.com，仅作 trusted-host 保留，默认源里已删除，不要加回默认列表）。
     static func isMangaHost(_ host: String?) -> Bool {
         guard let host = host else { return false }
         if hostMatches(host, "mycomic.com") { return true }
         if hostMatches(host, "komiic.cc") { return true }
+        if hostMatches(host, "manben.com") { return true }
         if hostMatches(host, "cn.baozimh.com") { return true }
         if hostMatches(host, "cn.twbzmg.com") { return true }
         if hostMatches(host, "godamh.com") { return true }

@@ -112,6 +112,12 @@ final class WebEngine: NSObject, ObservableObject {
             let loginObserver = WKUserScript(source: WebJS.autoLoginObserverJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
             contentController.addUserScript(loginObserver)
         }
+        // 通用网页修复：被拦图床（*.cdndm5.com / public.komiic.com）经
+        // images.weserv.nl 绕过 + 输入框获焦时滚到可视区（键盘不挡输入框）。
+        // forMainFrameOnly=false：iframe 里的图和输入框也覆盖；与 MoonTV
+        // 登录监听互不干扰（各管各的域名/元素）。
+        let webFix = WKUserScript(source: WebJS.blockedImageProxyJS, injectionTime: .atDocumentEnd, forMainFrameOnly: false)
+        contentController.addUserScript(webFix)
 
         self.webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()

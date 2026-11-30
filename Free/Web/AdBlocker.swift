@@ -93,7 +93,7 @@ enum AdBlocker {
         let sectionHosts = [
             "gazes.top", "www.qqys01.com", "www.kankanya.me", "fktv.me",
             "z02.zgtv.online",
-            "mycomic.com", "komiic.cc", "cn.baozimh.com", "cn.twbzmg.com",
+            "mycomic.com", "komiic.cc", "manben.com", "cn.baozimh.com", "cn.twbzmg.com",
             "godamh.com",
             "www.yikm.net", "game.haiyong.site", "classicjoy.games",
             "flash.homes", "miyeji.cn"

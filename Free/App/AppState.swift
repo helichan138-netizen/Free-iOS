@@ -75,10 +75,11 @@ let sectionDefs: [SectionDef] = [
     SectionDef(
         prefix: "manga", label: "漫画", selectorLabel: "漫画源",
         keepOneToast: "至少保留一个漫画源", addLabel: "＋ 添加源",
-        names: ["MyComic", "Komiic"],
+        names: ["MyComic", "Komiic", "漫本漫画"],
         urls: [
             "https://mycomic.com/",
             "https://komiic.cc/",
+            "https://www.manben.com/",
         ]
     ),
     SectionDef(

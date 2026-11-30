@@ -363,6 +363,9 @@ struct MangaView: View {
                         if index == 0 {
                             // MyComic 不走原生：Cloudflare 拦死，直接显示网页版。
                             onOpenWeb?("https://mycomic.com/")
+                        } else if index == 2 {
+                            // 漫本漫画不走原生：直接显示网页版（用户 2026-11-30：漫本能用，加回来）。
+                            onOpenWeb?("https://www.manben.com/")
                         } else {
                             store.selectSource(index)
                         }
@@ -421,10 +424,17 @@ struct MangaView: View {
         .padding(.bottom, 8)
     }
 
-    /// 提交搜索：全部走原生。
+    /// 提交搜索：漫本（源 2）走站内搜索页（网页版）；其余走原生。
     private func submitSearch() {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
+        if store.selectedSource == 2 {
+            // 漫本站内搜索格式 search?title={关键词}&language=1（VM 验过，
+            // 搜“山海逆战”回 24 条）；漫本不走原生解析，直接进网页版。
+            let encoded = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q
+            onOpenWeb?("https://www.manben.com/search?title=\(encoded)&language=1")
+            return
+        }
         store.search(keyword: q)
     }
 
@@ -520,6 +530,7 @@ struct MangaView: View {
         switch source {
         case 0: return "https://mycomic.com/"
         case 1: return "https://komiic.cc/"
+        case 2: return "https://www.manben.com/"
         default: return nil
         }
     }

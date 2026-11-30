@@ -27,6 +27,35 @@ enum WebJS {
     (function(){try{if(window.__moonTvMangaFix)return;window.__moonTvMangaFix=true;document.addEventListener('click',function(e){try{var a=(e.target&&e.target.closest)?e.target.closest('a[href]'):null;if(!a)return;if(!a.closest('.chapteritem,.slicarda,#nextchaptera,#prevchaptera'))return;e.preventDefault();e.stopPropagation();window.location.href=a.href;}catch(err){}},true);window.open=function(u){try{if(u){window.location.href=u;}}catch(err){}return null;};var st=document.createElement('style');st.id='__moonTvNoAds';st.textContent='.adshow,.bannersUite,.adCode,.ad-container,.exoads,ins.adsbygoogle{display:none!important;}';(document.head||document.documentElement).appendChild(st);}catch(err){}})();
     """
 
+    // MARK: - blockedImageProxyJS（被拦图床绕过 + 输入框键盘避让，通用网页修复）
+
+    /// 两件事（WKUserScript，documentEnd 注入，WebEngine 注册）：
+    /// ① 被拦图床绕过：*.cdndm5.com（漫本漫画封面）与 public.komiic.com
+    /// 被 iPhone 分流代理拦，WebView 里图出不来；改写成
+    /// https://images.weserv.nl/?url=<原地址>（VM 已验通：漫本真封面
+    /// mhfm5us.cdndm5.com 回 200 image/jpeg）。已绕过的、data:/blob: 的
+    /// 跳过；改过的打 data-free-img-proxied 标记，永不重复改；MutationObserver
+    /// 盯新增节点与 src 变化（搜索结果是动态加的），error 捕获阶段再补一次
+    /// （懒加载图失败时改）；改 src 时顺手摘 srcset，免得浏览器又从原站取。
+    /// 与 hookJS 的图片逻辑不冲突：hookJS 只处理 MoonTV 的 /api/image-proxy，
+    /// 这里只认 cdndm5 / public.komiic.com 两个 host。
+    /// 漫本主页分类圆圈不出的真因（用户 2026-11-30 17:38 澄清后 VM 查实，
+    /// 修正“cdndm5 被代理拦”的旧说法）：/search/ 页 12 个分类圆圈是 <img>，
+    /// src 全是 http://mhfm*us.cdndm5.com/tag/manbennew/…（13 张 http 图，
+    /// 另 12 张 https 是站内图标），且带 style="visibility:hidden" +
+    /// onload="this.style.visibility='visible'"；https 页里的 http 图是
+    /// 混合内容，WKWebView 不加载，onload 永不触发，图就一直藏着，只剩灰
+    /// 占位圈。而搜索结果页的封面全是 https://（0 张 http、26 张 https），
+    /// 所以搜索有图、主页分类没图——对照一致。本改写按 hostname 认 host，
+    /// http:// 的分类图同样改到 wsrv.nl 的 https 地址（VM 已验该 exact URL
+    /// 回 200 image/jpeg），新 src 加载成功触发 onload，图随即现形。
+    /// ② 输入框键盘避让：input/textarea/contenteditable 获焦 300ms 后
+    /// scrollIntoView({block:'center'})，把输入框滚到键盘上方（owlook 搜索
+    /// 时键盘挡输入框，用户 2026-11-30 报）。全站生效，获焦滚动无害。
+    static let blockedImageProxyJS = """
+    (function(){if(window.__freeWebFix)return;window.__freeWebFix=true;var PROXY='https://images.weserv.nl/?url=';function blockedHost(u){try{var h=new URL(u,location.href).hostname;return h==='public.komiic.com'||h==='cdndm5.com'||h.endsWith('.cdndm5.com');}catch(e){return false;}}function skipUrl(u){return !u||u.indexOf('images.weserv.nl')>=0||u.indexOf('data:')===0||u.indexOf('blob:')===0;}function rewriteImg(img){try{if(!img||img.tagName!=='IMG')return;if(img.getAttribute('data-free-img-proxied'))return;var src=img.getAttribute('src')||'';if(!src||skipUrl(src)||!blockedHost(src))return;img.setAttribute('data-free-img-proxied','1');try{img.removeAttribute('srcset');}catch(x){}img.setAttribute('src',PROXY+encodeURIComponent(src));}catch(e){}}function scan(root){try{var list=(root&&root.querySelectorAll)?root.querySelectorAll('img'):[];for(var i=0;i<list.length;i++)rewriteImg(list[i]);}catch(e){}}scan(document);document.addEventListener('error',function(e){try{var t=e.target;if(t&&t.tagName==='IMG')rewriteImg(t);}catch(x){}},true);if(window.MutationObserver){try{new MutationObserver(function(ms){for(var i=0;i<ms.length;i++){var m=ms[i];if(m.type==='attributes'&&m.target&&m.target.tagName==='IMG'){rewriteImg(m.target);continue;}var nodes=m.addedNodes||[];for(var j=0;j<nodes.length;j++){var n=nodes[j];if(!n)continue;if(n.tagName==='IMG'){rewriteImg(n);}else if(n.querySelectorAll){scan(n);}}}}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['src']});}catch(e){}}document.addEventListener('focusin',function(e){try{var t=e.target;if(!t)return;var tag=t.tagName;if(tag!=='INPUT'&&tag!=='TEXTAREA'&&!t.isContentEditable)return;if(tag==='INPUT'){var ty=(t.type||'').toLowerCase();if(ty==='checkbox'||ty==='radio'||ty==='file'||ty==='submit'||ty==='button'||ty==='hidden'||ty==='range'||ty==='color')return;}setTimeout(function(){try{t.scrollIntoView({block:'center'});}catch(err){}},300);}catch(err){}},true);})();
+    """
+
     // MARK: - ambienceTintJS（氛围色网页染色，B2）
 
     /// 网页染色：在页面上盖一层氛围色罩（透明度 0.06，不挡点击），颜色变化时
