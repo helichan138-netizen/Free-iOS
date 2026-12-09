@@ -28,6 +28,20 @@ final class CinemaStore: ObservableObject {
 
     @Published private(set) var selectedTypeID: Int?
     @Published private(set) var classes: [VodClass] = []
+    /// 一级分类（电影片 / 连续剧 / 综艺片 / 动漫片），只当分组用。
+    @Published private(set) var rootClasses: [VodClass] = []
+
+    /// 当前选中的分组（一级分类 id）；nil = 最新。
+    var selectedTypeGroupID: Int? {
+        guard let typeID = selectedTypeID else { return nil }
+        return classes.first(where: { $0.id == typeID })?.typePID
+    }
+
+    /// 当前分组下的二级分类。
+    var childClasses: [VodClass] {
+        guard let groupID = selectedTypeGroupID else { return [] }
+        return classes.filter { ($0.typePID ?? 0) == groupID }
+    }
 
     @Published private(set) var detailItem: CinemaItem?
     @Published private(set) var detail: CinemaDetail?
@@ -132,7 +146,14 @@ final class CinemaStore: ObservableObject {
 
     // MARK: - 分类
 
-    /// 拉分类表（只有 macCMS 源有；千千/凡客没有，保持空）。
+    /// 拉分类表。
+    ///
+    /// 关键：macCMS 的**一级分类（电影片/连续剧/综艺片/动漫片）是空壳**，
+    /// 用它筛列表返回 0 条；真正有数据的是二级分类（动作片/国产剧/韩国剧…）。
+    /// 实测（2026-12-10）：
+    ///   t=1(电影片) → 0 条、t=2(连续剧) → 0 条、t=3 → 0 条
+    ///   t=6(动作片) → 4612 条、t=13(国产剧) → 8469 条
+    /// 所以这里只取二级分类，按父分类分组排序，名字前面不加前缀。
     func startClassLoad() {
         guard classes.isEmpty, source.kind == .macCMS else { return }
         let currentSource = source
@@ -141,8 +162,21 @@ final class CinemaStore: ObservableObject {
                 let list = try await CinemaAPI.shared.classes(source: currentSource)
                 await MainActor.run {
                     guard let self = self, self.source.id == currentSource.id else { return }
-                    let roots = list.filter { $0.isRoot }
-                    self.classes = roots.isEmpty ? list : roots
+                    // 一级分类只当分组锚点（筛出来是空壳），二级分类才是真有数据的。
+                    self.rootClasses = list.filter { $0.isRoot }
+                    let children = list.filter { !$0.isRoot }
+                    if !children.isEmpty {
+                        let rootOrder = self.rootClasses.map { $0.id }
+                        self.classes = children.sorted { a, b in
+                            let ia = rootOrder.firstIndex(of: a.typePID ?? 0) ?? 999
+                            let ib = rootOrder.firstIndex(of: b.typePID ?? 0) ?? 999
+                            if ia != ib { return ia < ib }
+                            return (a.typeID ?? 0) < (b.typeID ?? 0)
+                        }
+                    } else {
+                        // 万一某个源没给二级分类，退回一级（总比空列表强）
+                        self.classes = self.rootClasses
+                    }
                 }
             } catch {
                 // 分类拉不到不影响主流程
@@ -157,6 +191,12 @@ final class CinemaStore: ObservableObject {
         items = []
         errorText = nil
         startFirstPageLoad()
+    }
+
+    /// 点一级分类：跳到该组第一个二级分类（一级本身筛出来是空的）。
+    func selectGroup(_ rootID: Int) {
+        guard let first = classes.first(where: { ($0.typePID ?? 0) == rootID }) else { return }
+        selectType(first.id)
     }
 
     // MARK: - 列表加载
@@ -486,6 +526,17 @@ struct CinemaPlaybackRequest: Identifiable {
         switch source.kind {
         case .macCMS: return false
         case .qianqian, .fanke: return !VideoStreamProbe.isStreamUrl(streamURL)
+        }
+    }
+
+    /// 千千 / 凡客的播放页没有任何裸流地址（实测 2026-12-10）：
+    /// - 千千：player_data.url 是 base64→urlencode 的腾讯视频链接，不是流；
+    /// - 凡客：signed_lines 模式，地址由 JS 运行时算，HTML 里只有集数按钮。
+    /// 这两站只能把播放页塞进 WebView 让页面自己播。
+    var needsWebPlayer: Bool {
+        switch source.kind {
+        case .macCMS: return false
+        case .qianqian, .fanke: return true
         }
     }
 
