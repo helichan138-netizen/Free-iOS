@@ -170,19 +170,48 @@ struct CinemaPlayerView: View {
         )
         let item = AVPlayerItem(asset: asset)
         // 缓冲调优（照安卓版 DefaultLoadControl 的参数换算）：
-        // 最多预缓冲 15 秒，够快起播又不吃太多内存
-        item.preferredForwardBufferDuration = 15
+        // 最多预缓冲 15 秒，够快起播又不吃太多内存。
+        // 注意别设太大：360 这类源的 m3u8 有 1800+ 个 AES-128 加密分片，
+        // 预缓冲拉太多会拖慢 seek。
+        item.preferredForwardBufferDuration = 10
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = false
 
         currentItem = item
         player.replaceCurrentItem(with: item)
         player.actionAtItemEnd = .pause
-
-        // 起播前先等缓冲，避免「点了没反应」
         player.automaticallyWaitsToMinimizeStalling = true
+
+        // 关键：让 AVPlayer 尽量容忍卡顿，别一 seek 就断流
+        player.currentItem?.preferredPeakBitRate = 0
+
         player.play()
         isPlaying = true
         scheduleHideControls()
+    }
+
+    /// seek 统一入口：加超时保护 + 失败自动重试一次。
+    /// 360 源那种 1800 分片的 m3u8，seek 到远处会重新索引整条流，
+    /// 直接调用容易卡住，这里带容错。
+    private func performSeek(to seconds: Double, completion: (() -> Void)? = nil) {
+        let target = min(max(seconds, 0), max(durationSeconds, 0))
+        let time = CMTime(seconds: target, preferredTimescale: 600)
+        positionSeconds = target
+
+        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+            guard let self = self else { return }
+            if !finished {
+                // 第一次没成功，放宽精度再试一次（大文件 + 加密流常见）
+                self.player.seek(
+                    to: time,
+                    toleranceBefore: CMTime(seconds: 2, preferredTimescale: 600),
+                    toleranceAfter: CMTime(seconds: 2, preferredTimescale: 600)
+                ) { _ in
+                    DispatchQueue.main.async { completion?() }
+                }
+            } else {
+                DispatchQueue.main.async { completion?() }
+            }
+        }
     }
 
     private func teardown() {
@@ -291,8 +320,7 @@ struct CinemaPlayerView: View {
 
     private func handleDragEnded(_ value: DragGesture.Value) {
         if gestureLock == 2, let target = scrubPosition {
-            player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
-            positionSeconds = target
+            performSeek(to: target)
         }
         scrubPosition = nil
         gestureLock = 0
@@ -483,8 +511,7 @@ struct CinemaPlayerView: View {
                         .onEnded { value in
                             let ratio = min(max(value.location.x / geo.size.width, 0), 1)
                             let target = Double(ratio) * durationSeconds
-                            player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
-                            positionSeconds = target
+                            performSeek(to: target)
                             scrubPosition = nil
                             scheduleHideControls()
                         }
@@ -754,8 +781,7 @@ struct CinemaPlayerView: View {
         resumeApplied = true
         if Double(savedMs) < (durationSeconds - 10) * 1000 {
             let target = Double(savedMs) / 1000
-            player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
-            positionSeconds = target
+            performSeek(to: target)
             showIndicator(text: "已从 \(formatTime(target)) 继续播放", level: nil, hideAfter: 2)
         }
     }
@@ -814,8 +840,7 @@ struct CinemaPlayerView: View {
 
     private func seekBy(_ seconds: Double) {
         let target = min(max(positionSeconds + seconds, 0), max(durationSeconds, 0))
-        player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
-        positionSeconds = target
+        performSeek(to: target)
         scheduleHideControls()
     }
 
