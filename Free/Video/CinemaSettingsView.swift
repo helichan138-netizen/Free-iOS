@@ -196,12 +196,6 @@ struct CinemaSettingsView: View {
 
 enum CinemaCacheManager {
 
-    /// 海报缓存目录（与 CoverImageCache 共用）。
-    private static var coverDir: URL {
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
-        return base.appendingPathComponent("recommend-covers", isDirectory: true)
-    }
-
     /// 接口缓存目录（URLCache 的磁盘部分）。
     private static var apiCacheDir: URL {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
@@ -214,11 +208,9 @@ enum CinemaCacheManager {
     }
 
     static func currentSize() -> Int64 {
-        var total: Int64 = 0
-        for dir in [coverDir, apiCacheDir, legacyCacheDir] {
-            total += directorySize(dir)
-        }
-        return total
+        CinemaImageCache.size()
+            + directorySize(apiCacheDir)
+            + directorySize(legacyCacheDir)
     }
 
     private static func directorySize(_ dir: URL) -> Int64 {
@@ -236,8 +228,8 @@ enum CinemaCacheManager {
     }
 
     static func clear() {
-        CoverImageCache.memory.removeAllObjects()
-        for dir in [coverDir, apiCacheDir, legacyCacheDir] {
+        CinemaImageCache.clear()
+        for dir in [apiCacheDir, legacyCacheDir] {
             guard let files = try? FileManager.default.contentsOfDirectory(
                 at: dir,
                 includingPropertiesForKeys: nil,
