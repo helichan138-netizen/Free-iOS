@@ -98,34 +98,78 @@ struct CinemaHomeView: View {
     }
 
     // MARK: - 分类 chip
+    //
+    // macCMS 的一级分类（电影片/连续剧/综艺片/动漫片）是空壳，筛出来 0 条；
+    // 真正有数据的是二级分类（动作片/国产剧/韩国剧…），共 30 来个。
+    // 所以这里画两行：上行是一级分类做「分组锚点」，下行是该组下的二级分类。
 
     @ViewBuilder
     private var categoryBar: some View {
         if store.source.kind == .macCMS && !store.classes.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    categoryChip(title: "最新", selected: store.selectedTypeID == nil) {
-                        store.selectType(nil)
-                    }
-                    ForEach(store.classes) { cls in
-                        categoryChip(title: cls.name, selected: store.selectedTypeID == cls.id) {
-                            store.selectType(cls.id)
+            VStack(spacing: 6) {
+                // 第一行：最新 + 一级分类（点一级 = 跳到该组第一个二级分类）
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        categoryChip(title: "最新", selected: store.selectedTypeID == nil) {
+                            store.selectType(nil)
+                        }
+                        ForEach(store.rootClasses) { root in
+                            let isInThisGroup = store.selectedTypeGroupID == root.id
+                            categoryChip(
+                                title: root.name,
+                                selected: isInThisGroup,
+                                style: isInThisGroup ? .primary : .normal
+                            ) {
+                                store.selectGroup(root.id)
+                            }
                         }
                     }
+                    .padding(.horizontal, 16)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+
+                // 第二行：当前组下的二级分类
+                if !store.childClasses.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(store.childClasses) { child in
+                                categoryChip(
+                                    title: child.name,
+                                    selected: store.selectedTypeID == child.id,
+                                    style: .small
+                                ) {
+                                    store.selectType(child.id)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                }
             }
+            .padding(.vertical, 8)
         }
     }
 
-    private func categoryChip(title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private enum ChipStyle {
+        case primary
+        case normal
+        case small
+    }
+
+    private func categoryChip(
+        title: String,
+        selected: Bool,
+        style: ChipStyle = .normal,
+        action: @escaping () -> Void
+    ) -> some View {
+        let fontSize: CGFloat = style == .small ? 12 : 13
+        let hPad: CGFloat = style == .small ? 10 : 12
+        let vPad: CGFloat = style == .small ? 5 : 6
+        return Button(action: action) {
             Text(title)
-                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                .font(.system(size: fontSize, weight: selected ? .semibold : .regular))
                 .foregroundColor(selected ? .black : SUBTITLE)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .padding(.horizontal, hPad)
+                .padding(.vertical, vPad)
                 .background(selected ? accent : CARD_BG)
                 .cornerRadius(13)
         }
