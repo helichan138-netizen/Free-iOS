@@ -250,10 +250,7 @@ struct CinemaDetailView: View {
         if let line = line, !line.episodes.isEmpty {
             HStack(spacing: 10) {
                 Button(action: {
-                    guard !EdgeSwipeTapGuard.suppressed else { return }
-                    if let req = store.play(line: line, episodeIndex: 0, title: detail.title, poster: detail.poster) {
-                        onPlay(req)
-                    }
+                    startPlay(line: line, index: 0, detail: detail)
                 }) {
                     HStack(spacing: 6) {
                         Image(systemName: "play.fill")
@@ -270,10 +267,7 @@ struct CinemaDetailView: View {
                 .buttonStyle(.plain)
 
                 Button(action: {
-                    guard !EdgeSwipeTapGuard.suppressed else { return }
-                    if let req = store.play(line: line, episodeIndex: 0, title: detail.title, poster: detail.poster) {
-                        onPlay(req)
-                    }
+                    startPlay(line: line, index: 0, detail: detail)
                 }) {
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -345,10 +339,7 @@ struct CinemaDetailView: View {
                 LazyVGrid(columns: episodeColumns, spacing: 8) {
                     ForEach(Array(line.episodes.enumerated()), id: \.offset) { index, episode in
                         Button(action: {
-                            guard !EdgeSwipeTapGuard.suppressed else { return }
-                            if let req = store.play(line: line, episodeIndex: index, title: detail.title, poster: detail.poster) {
-                                onPlay(req)
-                            }
+                            startPlay(line: line, index: index, detail: detail)
                         }) {
                             Text(episode.name)
                                 .font(.system(size: 12.5))
@@ -377,6 +368,26 @@ struct CinemaDetailView: View {
     }
 
     // MARK: - 工具
+
+    /// 点播放：统一入口，带日志（排查「点了没反应」用）。
+    private func startPlay(line: CinemaLine, index: Int, detail: CinemaDetail) {
+        if EdgeSwipeTapGuard.suppressed {
+            AppLog.log("点播放被边缘手势防误触拦下（0.5s 内），忽略")
+            return
+        }
+        AppLog.log("点播放 片=\(detail.title) 线路=\(line.name) 集索引=\(index)")
+        guard let req = store.play(
+            line: line,
+            episodeIndex: index,
+            title: detail.title,
+            poster: detail.poster
+        ) else {
+            AppLog.log("  构造播放请求失败（索引越界？）")
+            return
+        }
+        AppLog.log("  请求已构造，弹播放器")
+        onPlay(req)
+    }
 
     /// 当前选中的线路；越界时回落到第一条有剧集的。
     private func currentLine(_ detail: CinemaDetail) -> CinemaLine? {
