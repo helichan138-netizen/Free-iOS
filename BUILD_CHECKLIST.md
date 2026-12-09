@@ -49,8 +49,10 @@
 - [ ] 打包产物为 `Free.ipa`（`Payload/Free.app` + zip），artifact 名为 `Free-ipa`，`retention-days: 30`
 - [ ] workflow 里没有任何密码值，也没有 Secrets.swift 的内容
 
-## Secrets 与仓库私有
+## 仓库可见性
 
-- [ ] `Free/App/Secrets.swift` 已含密码常量（只确认存在，不把密码值写进任何检查记录、日志或回传）
-- [ ] GitHub 仓库已设为 **Private（私有）**
-- [ ] README 最顶部有私有仓库警告，且醒目（粗体 / 引用块）
+- [x] `Free/App/Secrets.swift` 已删除（2026-12-10：影视分区改原生 macCMS 聚合后，
+      没有任何源需要登录，自动登录逻辑连同密码常量一起移除）
+- [ ] GitHub 仓库设为 **Public（公开）** —— 公开仓库的 Actions 免费无限，
+      私有仓库的 macOS 构建按 10 倍折算消耗额度
+- [ ] 仓库内不含任何密码 / token / 私钥（已扫描确认）
