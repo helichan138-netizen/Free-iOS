@@ -133,13 +133,36 @@ struct CinemaPlayerView: View {
         buffering = true
         resumeApplied = false
 
-        // macCMS 源给的地址就是直链，直接喂 AVPlayer；
-        // 千千/凡客的选集地址是播放页，要先探直链。
+        // 1) 非凡资源的 /share/ 分享页：拉页面抠出带签名的 m3u8
+        if request.streamURL.contains("/share/") {
+            resolvingStream = true
+            let pageURL = request.streamURL
+            let referer = request.source.homeURL
+            // CinemaPlayerView 是 struct，闭包里不能 [weak self]。
+            // 用 DispatchQueue.main.async 回主线程写状态（@State 是 nonmutating set，
+            // 在闭包里改没问题）。
+            Task {
+                let resolved = await CinemaAPI.shared.resolveSharePage(pageURL, referer: referer)
+                DispatchQueue.main.async {
+                    resolvingStream = false
+                    guard let resolved = resolved, !resolved.isEmpty else {
+                        buffering = false
+                        errorText = "这个分享页没解析出播放地址，换个线路试试"
+                        return
+                    }
+                    attachPlayer(urlString: resolved)
+                }
+            }
+            return
+        }
+
+        // 2) macCMS 源给的地址就是直链，直接喂 AVPlayer
         if !request.needsStreamProbe {
             attachPlayer(urlString: request.streamURL)
             return
         }
 
+        // 3) 千千/凡客的选集地址是播放页，要用隐藏 WebView 探直链
         resolvingStream = true
         CinemaStreamResolver.shared.resolve(pageURL: request.streamURL) { resolved in
             DispatchQueue.main.async {
@@ -189,19 +212,25 @@ struct CinemaPlayerView: View {
         scheduleHideControls()
     }
 
-    /// seek 统一入口：加超时保护 + 失败自动重试一次。
+    /// seek 统一入口：加容差重试。
     /// 360 源那种 1800 分片的 m3u8，seek 到远处会重新索引整条流，
-    /// 直接调用容易卡住，这里带容错。
+    /// 零容差 seek 容易失败，这里失败后放宽精度再试一次。
+    ///
+    /// 注意：CinemaPlayerView 是 struct，闭包里不能写 [weak self]，
+    /// player 是引用类型、由 @State 持有，直接捕获就行。
     private func performSeek(to seconds: Double, completion: (() -> Void)? = nil) {
         let target = min(max(seconds, 0), max(durationSeconds, 0))
         let time = CMTime(seconds: target, preferredTimescale: 600)
         positionSeconds = target
 
-        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
-            guard let self = self else { return }
+        let currentPlayer = player
+        currentPlayer.seek(
+            to: time,
+            toleranceBefore: .zero,
+            toleranceAfter: .zero
+        ) { finished in
             if !finished {
-                // 第一次没成功，放宽精度再试一次（大文件 + 加密流常见）
-                self.player.seek(
+                currentPlayer.seek(
                     to: time,
                     toleranceBefore: CMTime(seconds: 2, preferredTimescale: 600),
                     toleranceAfter: CMTime(seconds: 2, preferredTimescale: 600)
@@ -747,7 +776,17 @@ struct CinemaPlayerView: View {
         buffering = player.timeControlStatus == .waitingToPlayAtSpecifiedRate && errorText == nil
 
         if item.status == .failed && errorText == nil {
-            errorText = item.error?.localizedDescription ?? "播放失败，换个线路试试"
+            let raw = item.error?.localizedDescription ?? "播放失败"
+            // 分享页签名 / CDN 有时效和 IP 绑定：WiFi 解析出的地址切蜂窝就 403。
+            // 这种情况重试一次会重新拿签名，比干看着报错有用。
+            if raw.contains("403") || raw.contains("401") || raw.contains("forbidden")
+                || raw.contains("Forbidden") {
+                errorText = "播放地址失效（换了网络或过了有效期），点「重试」会重新获取"
+            } else if raw.contains("Cannot Decode") || raw.contains("decode") {
+                errorText = "这个源的视频编码不支持，换个源试试"
+            } else {
+                errorText = raw
+            }
         }
 
         if !resumeApplied { applyResume() }
