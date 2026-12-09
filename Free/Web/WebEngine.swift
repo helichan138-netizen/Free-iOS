@@ -44,8 +44,6 @@ final class WebEngine: NSObject, ObservableObject {
     var onLoadError: ((String, String) -> Void)?
     /// 收到完整原生播放器请求才回调（流探测与下一集探测由这里完成）。
     var onNativePlayerRequest: ((NativePlayerRequest) -> Void)?
-    /// 自动登录是否允许（url 含 /login 且是影视站时由 AppStore 返回 true）。
-    var autoLoginAllowed: ((String) -> Bool)?
     /// 当前是不是影视分区。
     var isMovieSection: () -> Bool = { false }
 
@@ -113,13 +111,6 @@ final class WebEngine: NSObject, ObservableObject {
 
         let contentController = WKUserContentController()
         configuration.userContentController = contentController
-        // MoonTV 自动登录常驻监听：登录页是 Next.js SPA，跳 /login 常是
-        // 客户端路由（不触发 didFinish，handlePageFinished 里的 autoLoginJS
-        // 跑不到），靠 MutationObserver 盯密码框（只在 moontv 域名 + /login 生效）。
-        if !Secrets.autoLoginPassword.isEmpty {
-            let loginObserver = WKUserScript(source: WebJS.autoLoginObserverJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
-            contentController.addUserScript(loginObserver)
-        }
         // 通用网页修复：被拦图床（*.cdndm5.com / public.komiic.com）经
         // images.weserv.nl 绕过 + 输入框获焦时滚到可视区（键盘不挡输入框）。
         // forMainFrameOnly=false：iframe 里的图和输入框也覆盖；与 MoonTV
@@ -478,12 +469,6 @@ final class WebEngine: NSObject, ObservableObject {
                     }
                 }
             }
-        }
-
-        // 自动登录：mode 由 AppStore 通过 autoLoginAllowed 判定
-        // （url 含 /login 且是影视站），密码用 Secrets.autoLoginPassword。
-        if autoLoginAllowed?(url) == true && !Secrets.autoLoginPassword.isEmpty {
-            webView.evaluateJavaScript(WebJS.autoLoginJS, completionHandler: nil)
         }
 
         onPageFinished?(url, title)
