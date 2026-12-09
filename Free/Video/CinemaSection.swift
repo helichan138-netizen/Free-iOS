@@ -4,22 +4,16 @@
 // - 首页 ↔ 详情 ↔ 播放器 三层的呈现与返回；
 // - 全屏播放器用 fullScreenCover，切集时换 request 不关窗口。
 //
-// 播放分流（重要）：
-// - macCMS 源（最大/360/魔都/非凡/百度）：拿到的就是 m3u8，走原生 AVPlayer；
-// - 千千 / 凡客：播放页没有裸流地址（千千是 base64 编码的腾讯链接，
-//   凡客是 JS 签名的 signed_lines），只能把播放页交给网页版分区自己播。
-//
-// 与 Free 原实现的差异：
-// - 不再有 MoonTV / 注视影视 / 看看鸭影视；
-// - webModeSections 对影视分区只在「千千/凡客播放」时临时生效。
+// 源清单：只剩 5 个 macCMS JSON 源（最大 / 360 / 魔都 / 非凡 / 百度），
+// 全部给直链 m3u8，全原生播放，不碰 WebView。
+// 千千影视 / 凡客影视 已于 2026-12-10 按用户要求移除 —— 那两个站给不出直链，
+// 只能网页播，体验和原生差太多。
 
 import SwiftUI
 
 struct CinemaSection: View {
     @ObservedObject var store: CinemaStore
     let onHomeClick: () -> Void
-    /// 千千 / 凡客 播放：交给网页版分区（WebSectionView）打开播放页。
-    let onOpenWeb: (String) -> Void
 
     @State private var showSettings = false
     @State private var playerRequest: CinemaPlaybackRequest?
@@ -30,12 +24,6 @@ struct CinemaSection: View {
             onHomeClick: onHomeClick,
             onOpenSettings: { showSettings = true },
             onPlay: { request in
-                // 千千 / 凡客 只能网页播
-                if request.needsWebPlayer {
-                    AppLog.log("千千/凡客播放，转网页版 url=\(request.streamURL.prefix(100))")
-                    onOpenWeb(request.streamURL)
-                    return
-                }
                 playerRequest = request
             }
         )
