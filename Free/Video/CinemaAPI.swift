@@ -143,6 +143,53 @@ final class CinemaAPI {
         return URL(string: full)
     }
 
+    // MARK: - 分享页解析（非凡资源专用）
+
+    /// 非凡资源的 vod_play_url 里有一半是 `/share/{id}` 这种分享页，
+    /// 返回的是 HTML 不是流。真正的 m3u8 藏在页面里的
+    /// `const url = "/xxx/index.m3u8?sign=..."`，**且带时效签名**。
+    ///
+    /// 所以这里要先拉一次页面再抠地址。注意签名跟 IP 绑：
+    /// WiFi 下解析出的地址，切到蜂窝网就会失效（403）——
+    /// 这就是「WiFi 和流量表现不一样」的原因，不是 bug。
+    ///
+    /// 返回 nil 表示不是分享页 / 解析失败，调用方走原地址。
+    func resolveSharePage(_ urlString: String, referer: String?) async -> String? {
+        guard urlString.contains("/share/") else { return nil }
+        guard let url = URL(string: urlString) else { return nil }
+        do {
+            let data = try await fetch(url: url, referer: referer)
+            guard let html = String(data: data, encoding: .utf8) else { return nil }
+            // 优先找 const url = "..."
+            let patterns = [
+                "const\\s+url\\s*=\\s*\"([^\"]+)\"",
+                "const\\s+url\\s*=\\s*'([^']+)'",
+                "https?://[^\\s\"'<>]+\\.m3u8[^\\s\"'<>]*",
+            ]
+            for pattern in patterns {
+                guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+                let range = NSRange(html.startIndex..., in: html)
+                guard let m = regex.firstMatch(in: html, range: range) else { continue }
+                let groupIndex = m.numberOfRanges > 1 ? 1 : 0
+                guard let r = Range(m.range(at: groupIndex), in: html) else { continue }
+                let raw = String(html[r]).trimmingCharacters(in: .whitespacesAndNewlines)
+                if raw.isEmpty { continue }
+                // 相对地址按页面域名补全
+                if raw.hasPrefix("http://") || raw.hasPrefix("https://") {
+                    return raw
+                }
+                if raw.hasPrefix("/") {
+                    if let host = url.host {
+                        return "https://\(host)\(raw)"
+                    }
+                }
+            }
+            return nil
+        } catch {
+            return nil
+        }
+    }
+
     // MARK: - 列表
 
     /// 最新更新（不带分类）。page 从 1 开始。
