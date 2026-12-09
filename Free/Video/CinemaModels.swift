@@ -225,15 +225,10 @@ struct CinemaSource: Identifiable, Hashable {
 
     /// 内置源清单：6 个 JSON + 千千 + 凡客。
     /// 顺序就是设置页里的顺序，第一个是默认源。
-    /// 排序依据（2026-12-09 实测）：前四个的 m3u8 直连可播；
-    /// 非凡 / 百度的 CDN 对大陆 IP 返 403，放后面当备选。
+    /// 排序依据（2026-12-10 实测）：前几个的 m3u8 直连可播；
+    /// 非凡 / 百度的 CDN 对部分 IP 返 403，放后面当备选。
+    /// 无尽资源（api.wujinapi.me）已按用户要求移除（2026-12-10）。
     static let builtIn: [CinemaSource] = [
-        CinemaSource(
-            id: "wujin", name: "无尽资源",
-            baseURL: "https://api.wujinapi.me/",
-            kind: .macCMS,
-            homeURL: "https://www.wujinzy.com/"
-        ),
         CinemaSource(
             id: "zuidazy", name: "最大资源",
             baseURL: "https://api.zuidapi.com/",
