@@ -295,17 +295,12 @@ final class CinemaStore: ObservableObject {
         typeID: Int?,
         page: Int
     ) async throws -> (items: [CinemaItem], hasMore: Bool) {
-        switch source.kind {
-        case .macCMS:
-            if let typeID = typeID {
-                return try await CinemaAPI.shared.byType(
-                    source: source, typeID: typeID, page: page
-                )
-            }
-            return try await CinemaAPI.shared.latest(source: source, page: page)
-        case .qianqian, .fanke:
-            return try await LegacyScraper.shared.list(source: source, page: page)
+        if let typeID = typeID {
+            return try await CinemaAPI.shared.byType(
+                source: source, typeID: typeID, page: page
+            )
         }
+        return try await CinemaAPI.shared.latest(source: source, page: page)
     }
 
     // MARK: - 搜索
@@ -323,17 +318,9 @@ final class CinemaStore: ObservableObject {
         searchTask?.cancel()
         searchTask = Task { [weak self] in
             do {
-                let result: (items: [CinemaItem], hasMore: Bool)
-                switch currentSource.kind {
-                case .macCMS:
-                    result = try await CinemaAPI.shared.search(
-                        source: currentSource, keyword: keyword, page: 1
-                    )
-                case .qianqian, .fanke:
-                    result = try await LegacyScraper.shared.search(
-                        source: currentSource, keyword: keyword
-                    )
-                }
+                let result = try await CinemaAPI.shared.search(
+                    source: currentSource, keyword: keyword, page: 1
+                )
                 guard !Task.isCancelled else { return }
                 await MainActor.run {
                     guard let self = self, token == self.searchToken else { return }
@@ -383,17 +370,9 @@ final class CinemaStore: ObservableObject {
 
         Task { [weak self] in
             do {
-                let detail: CinemaDetail
-                switch currentSource.kind {
-                case .macCMS:
-                    detail = try await CinemaAPI.shared.detail(
-                        source: currentSource, vodID: vodID
-                    )
-                case .qianqian, .fanke:
-                    detail = try await LegacyScraper.shared.detail(
-                        source: currentSource, item: item
-                    )
-                }
+                let detail = try await CinemaAPI.shared.detail(
+                    source: currentSource, vodID: vodID
+                )
                 await MainActor.run {
                     guard let self = self, token == self.detailToken else { return }
                     self.detail = detail
@@ -519,26 +498,6 @@ struct CinemaPlaybackRequest: Identifiable {
 
     var hasNext: Bool { index + 1 < episodes.count }
     var hasPrevious: Bool { index > 0 }
-
-    /// macCMS 源给的 vod_play_url 一定是直链（m3u8 / mp4 / 分享路径），
-    /// 不需要 WebView 探流；千千 / 凡客的选集地址是播放页，才要探。
-    var needsStreamProbe: Bool {
-        switch source.kind {
-        case .macCMS: return false
-        case .qianqian, .fanke: return !VideoStreamProbe.isStreamUrl(streamURL)
-        }
-    }
-
-    /// 千千 / 凡客的播放页没有任何裸流地址（实测 2026-12-10）：
-    /// - 千千：player_data.url 是 base64→urlencode 的腾讯视频链接，不是流；
-    /// - 凡客：signed_lines 模式，地址由 JS 运行时算，HTML 里只有集数按钮。
-    /// 这两站只能把播放页塞进 WebView 让页面自己播。
-    var needsWebPlayer: Bool {
-        switch source.kind {
-        case .macCMS: return false
-        case .qianqian, .fanke: return true
-        }
-    }
 
     /// 播放器里显示的主标题：「片名 第N集」。
     var displayTitle: String {
