@@ -133,8 +133,9 @@ struct CinemaPlayerView: View {
         buffering = true
         resumeApplied = false
 
-        // 千千/凡客的 playURL 是播放页，要先探直链；JSON 源直接就是 m3u8
-        if VideoStreamProbe.isStreamUrl(request.streamURL) {
+        // macCMS 源给的地址就是直链，直接喂 AVPlayer；
+        // 千千/凡客的选集地址是播放页，要先探直链。
+        if !request.needsStreamProbe {
             attachPlayer(urlString: request.streamURL)
             return
         }
@@ -624,6 +625,11 @@ struct CinemaPlayerView: View {
                 .foregroundColor(.white.opacity(0.85))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
+            if !request.otherLines.isEmpty {
+                Text("这个源这条线路拉不到流，换一条试试")
+                    .font(.system(size: 12))
+                    .foregroundColor(.white.opacity(0.55))
+            }
             HStack(spacing: 10) {
                 Button(action: loadStream) {
                     Text("重试")
@@ -635,6 +641,26 @@ struct CinemaPlayerView: View {
                         .cornerRadius(9)
                 }
                 .buttonStyle(.plain)
+
+                if let nextLine = request.otherLines.first {
+                    Button(action: {
+                        guard let switched = request.switching(to: nextLine) else { return }
+                        saveResume()
+                        onSwitch(switched)
+                    }) {
+                        Text("换线路（\(nextLine.name)）")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 9)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 9)
+                                    .stroke(accent.opacity(0.7), lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 Button(action: exitPlayer) {
                     Text("返回")
                         .font(.system(size: 14))
