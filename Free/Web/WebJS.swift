@@ -90,49 +90,6 @@ enum WebJS {
     /// 摘掉氛围色罩。
     static let ambienceTintRemoveJS = "(function(){var el=document.getElementById('free-ambience-tint');if(el)el.remove();})();"
 
-    // MARK: - autoLoginJS（照 MainActivity.autoLoginJs）
-
-    /// MoonTV 登录页自动登录（React 表单：原生 value setter + input 事件 +
-    /// form.requestSubmit()，轮询 10 次、间隔 500ms）。
-    /// 密码取 Secrets.autoLoginPassword（只引用，不写值），并做 \ 与 ' 转义。
-    static var autoLoginJS: String {
-        let pw = Secrets.autoLoginPassword
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "'", with: "\\'")
-        return "(function(){var t=0;function a(){var p=document.getElementById('password');"
-            + "if(p&&!p.value){var s=Object.getOwnPropertyDescriptor("
-            + "window.HTMLInputElement.prototype,'value').set;"
-            + "s.call(p,'" + pw + "');"
-            + "p.dispatchEvent(new Event('input',{bubbles:true}));"
-            + "setTimeout(function(){var f=p.form||p.closest('form');"
-            + "if(f&&f.requestSubmit){f.requestSubmit();}"
-            + "else{var b=document.querySelector('button[type=submit]');"
-            + "if(b)b.click();}},300);return;}"
-            + "t++;if(t<10)setTimeout(a,500);}a();})();"
-    }
-
-    /// MoonTV 自动登录的常驻监听（WKUserScript，documentEnd 注入）：
-    /// 登录页是 Next.js SPA，跳 /login 常是客户端路由（不触发 didFinish，
-    /// handlePageFinished 里的 autoLoginJS 跑不到），所以用 MutationObserver
-    /// 盯着密码框出现就填密码提交；只认 moontv 域名 + /login，不碰别的站。
-    /// 密码取 Secrets.autoLoginPassword（只引用，不写值），并做 \ 与 ' 转义。
-    static var autoLoginObserverJS: String {
-        let pw = Secrets.autoLoginPassword
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "'", with: "\\'")
-        return "(function(){if(location.hostname.indexOf('moontv')<0||location.pathname.indexOf('/login')<0)return;"
-            + "var pw='" + pw + "';function fill(){var p=document.getElementById('password')||document.querySelector('input[type=password]');"
-            + "if(!p||p.value)return false;"
-            + "var s=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;"
-            + "s.call(p,pw);p.dispatchEvent(new Event('input',{bubbles:true}));"
-            + "setTimeout(function(){var f=p.form||p.closest('form');"
-            + "if(f&&f.requestSubmit){f.requestSubmit();return;}"
-            + "var b=document.querySelector('button[type=submit]');if(b)b.click();},300);return true;}"
-            + "if(fill())return;var o=new MutationObserver(function(){if(fill())o.disconnect();});"
-            + "o.observe(document.documentElement,{childList:true,subtree:true});"
-            + "setTimeout(function(){o.disconnect();},30000);})();"
-    }
-
     // MARK: - streamProbeJS（照 MainActivity.resolveFullscreenStream 的 JS）
 
     /// 取主播放器的流：优先取全屏元素里的视频，再取画面最大的那个；
