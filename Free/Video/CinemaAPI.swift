@@ -151,6 +151,7 @@ final class CinemaAPI {
 
         let raw = resp.list ?? []
         let items = raw.compactMap { CinemaParser.toItem($0, sourceID: source.id) }
+        // page 有的站返回字符串 "1"，已经由容错解码器处理；这里兜底用请求页
         let current = resp.page ?? page
         let total = resp.pagecount ?? 1
         return (items, current < total)
@@ -160,7 +161,7 @@ final class CinemaAPI {
     func classes(source: CinemaSource) async throws -> [VodClass] {
         guard let url = endpoint(source, query: ["ac": "list"]) else { throw CinemaAPIError.badURL }
         let resp = try await request(VodListResponse.self, url: url, referer: source.homeURL)
-        return (resp.class ?? []).filter { !$0.name.isEmpty }
+        return (resp.classes ?? []).filter { !$0.name.isEmpty }
     }
 
     // MARK: - 详情
