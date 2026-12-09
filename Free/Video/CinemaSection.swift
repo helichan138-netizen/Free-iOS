@@ -35,6 +35,7 @@ struct CinemaSection: View {
             CinemaPlayerView(
                 request: request,
                 onExit: {
+                    FullscreenPlayerGate.isOpen = false
                     playerRequest = nil
                 },
                 onSwitch: { next in
@@ -43,6 +44,8 @@ struct CinemaSection: View {
                 }
             )
             .id(request.id)
+            .onAppear { FullscreenPlayerGate.isOpen = true }
+            .onDisappear { FullscreenPlayerGate.isOpen = false }
         }
     }
 }
