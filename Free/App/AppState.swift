@@ -63,14 +63,9 @@ let sectionDefs: [SectionDef] = [
     SectionDef(
         prefix: "video", label: "影视", selectorLabel: "影视源",
         keepOneToast: "至少保留一个影视源", addLabel: "＋ 添加源",
-        names: ["MoonTV", "注视影视", "千千影视", "看看鸭影视", "凡客影视"],
-        urls: [
-            "https://moontv-92w.pages.dev/",
-            "https://gazes.top/filter",
-            "https://www.qqys01.com/",
-            "https://www.kankanya.me/",
-            "https://fktv.me/",
-        ]
+        // 影视分区全原生（CinemaStore 管），这里留空数组：
+        // 源清单在 CinemaSource.builtIn（6 个 macCMS JSON + 千千 + 凡客）。
+        names: [], urls: []
     ),
     SectionDef(
         prefix: "manga", label: "漫画", selectorLabel: "漫画源",
@@ -337,8 +332,8 @@ final class AppStore: ObservableObject {
     let recommend = RecommendStore()
     /// 新闻分区状态（原生界面，头条/热榜/科技/国际内容都存在本地缓存）。
     let news = NewsStore()
-    /// 影视分区状态（原生界面，浏览/搜索/详情走 VideoStore 解析，播放走原生播放器或 WebView 兜底）。
-    let video = VideoStore()
+    /// 影视分区状态（原生界面，6 个 macCMS JSON 源 + 千千/凡客，全原生播放）。
+    let cinema = CinemaStore()
     /// 漫画分区状态（原生界面，浏览/详情/阅读器走 MangaStore 解析）。
     let manga = MangaStore()
     /// 小说分区状态（原生界面，浏览/详情/阅读器走 NovelStore 解析）。
@@ -847,12 +842,7 @@ final class AppStore: ObservableObject {
                 enterWebMode(section: section, url: url, restoreScrollY: restoreY)
                 return
             }
-            // MoonTV 只能走网页版自动登录：原生拉不到（要登录，localstorage 会话），
-            // 进影视分区且当前源是 MoonTV 时直接进网页版，不闪错误页。
-            if section == 0 && video.selectedSourceIndex == 0 {
-                enterWebMode(section: 0, url: VideoStore.sources[0].baseURL)
-                return
-            }
+            // 影视分区全原生（6 个 JSON 源 + 千千/凡客），不再有「必须走网页版」的源。
             webModeSections.remove(section)
             webEngine.pauseAllVideos()
             AppLog.log("进分区 section=\(section) 原生")
@@ -1004,32 +994,6 @@ final class AppStore: ObservableObject {
     func exitWebMode(section: Int) {
         AppLog.log("出网页版 section=\(section)")
         webModeSections.remove(section)
-        // MoonTV 没有原生界面：从网页版退出来时切到千千，
-        // 免得回原生页只剩“要先登录”的死胡同。
-        if section == 0 && video.selectedSourceIndex == 0 {
-            video.selectSource(2)
-        }
-    }
-
-    /// 影视点选集：先抽直链，有则开原生播放器，没有回落网页版播。
-    func playVideo(playURL: String, title: String) {
-        AppLog.log("点播 playURL=\(playURL) title=\(title)")
-        video.extractStreamURL(pageURL: playURL) { [weak self] stream in
-            guard let self = self else { return }
-            if let stream = stream, !stream.isEmpty {
-                AppLog.log("点播：抽到直链，开原生播放器")
-                self.nativePlayerRequest = NativePlayerRequest(
-                    streamURL: stream,
-                    pageURL: playURL,
-                    title: title,
-                    nextPageURL: nil,
-                    referer: playURL
-                )
-            } else {
-                AppLog.log("点播：没抽到直链，回落网页版")
-                self.enterWebMode(section: 0, url: playURL)
-            }
-        }
     }
 
     /// 游戏点按：游戏本身只能在 WebView 里跑，进网页版全屏开游戏。
@@ -1041,7 +1005,7 @@ final class AppStore: ObservableObject {
     /// 原生分区系统返回键：退内层（阅读器→详情→列表），退了一层返回 true。
     func nativeGoBack(for section: Int) -> Bool {
         switch section {
-        case 0: return video.goBack()
+        case 0: return cinema.goBack()
         case 1: return manga.goBack()
         case 2: return novel.goBack()
         case 3: return game.goBack()
@@ -1052,7 +1016,7 @@ final class AppStore: ObservableObject {
     /// 原生分区是否还有内层可退（左滑返回预判用）。
     func nativeCanGoBack(for section: Int) -> Bool {
         switch section {
-        case 0: return video.canGoBack
+        case 0: return cinema.canGoBack
         case 1: return manga.canGoBack
         case 2: return novel.canGoBack
         case 3: return game.canGoBack
