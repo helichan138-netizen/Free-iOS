@@ -1,9 +1,39 @@
 // CinemaModels.swift —— macCMS V10 数据模型。
-// 对应 CinemaHub 安卓版的 Movie.kt / VodResponse.kt：
-// 字段全部 Optional 容错，因为各采集站返回的字段并不一致（有的缺 vod_blurb，
-// 有的 vod_year 是空字符串，有的 vod_play_url 直接是裸 URL 没有集名）。
+// 对应 CinemaHub 安卓版的 Movie.kt / VodResponse.kt。
+//
+// 为什么全是手写 init(from:)：各采集站的字段类型并不统一 ——
+// `page` 有的返回数字 1、有的返回字符串 "1"；`vod_id` 有的给 int、有的给 "1007"；
+// `vod_score` 有的给 "0.0"、有的给 0。用 Codable 自动合成的解码器遇到这种
+// 立刻 typeMismatch 整包失败（实测 6 个源全挂），所以这里每个字段都走
+// 「先试 Int，再试 String，再试 Double」的容错读取。
 
 import Foundation
+
+// MARK: - 容错解码
+
+extension KeyedDecodingContainer {
+
+    /// 尽量读成 Int：兼容 1 / "1" / 1.0。
+    func flexibleInt(_ key: Key) -> Int? {
+        if let v = try? decodeIfPresent(Int.self, forKey: key) { return v }
+        if let s = try? decodeIfPresent(String.self, forKey: key) {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let n = Int(t) { return n }
+            if let d = Double(t) { return Int(d) }
+        }
+        if let d = try? decodeIfPresent(Double.self, forKey: key) { return Int(d) }
+        return nil
+    }
+
+    /// 尽量读成 String：兼容 "abc" / 123 / 1.5。
+    func flexibleString(_ key: Key) -> String? {
+        if let s = try? decodeIfPresent(String.self, forKey: key) { return s }
+        if let i = try? decodeIfPresent(Int.self, forKey: key) { return String(i) }
+        if let d = try? decodeIfPresent(Double.self, forKey: key) { return String(d) }
+        if let b = try? decodeIfPresent(Bool.self, forKey: key) { return b ? "1" : "0" }
+        return nil
+    }
+}
 
 // MARK: - 原始响应
 
@@ -17,42 +47,112 @@ struct VodListResponse: Decodable {
     let total: Int?
     let list: [VodItem]?
     /// ac=list 时才带分类表。
-    let `class`: [VodClass]?
+    let classes: [VodClass]?
+
+    private enum CodingKeys: String, CodingKey {
+        case code, msg, page, pagecount, limit, total, list
+        case classes = "class"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        code = c.flexibleInt(.code)
+        msg = c.flexibleString(.msg)
+        page = c.flexibleInt(.page)
+        pagecount = c.flexibleInt(.pagecount)
+        limit = c.flexibleString(.limit)
+        total = c.flexibleInt(.total)
+        list = try? c.decodeIfPresent([VodItem].self, forKey: .list)
+        classes = try? c.decodeIfPresent([VodClass].self, forKey: .classes)
+    }
 }
 
 /// 分类一行。type_pid == 0 是一级分类，其余是二级。
 struct VodClass: Decodable, Identifiable, Hashable {
-    let type_id: Int?
-    let type_pid: Int?
-    let type_name: String?
+    let typeID: Int?
+    let typePID: Int?
+    let typeName: String?
 
-    var id: Int { type_id ?? 0 }
-    var name: String { type_name ?? "" }
-    var isRoot: Bool { (type_pid ?? 0) == 0 }
+    private enum CodingKeys: String, CodingKey {
+        case typeID = "type_id"
+        case typePID = "type_pid"
+        case typeName = "type_name"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        typeID = c.flexibleInt(.typeID)
+        typePID = c.flexibleInt(.typePID)
+        typeName = c.flexibleString(.typeName)
+    }
+
+    var id: Int { typeID ?? 0 }
+    var name: String { typeName ?? "" }
+    var isRoot: Bool { (typePID ?? 0) == 0 }
 }
 
-/// 一条影片。macCMS 的字段名全是 vod_xxx，这里保持原名不重命名，
-/// 免得 Decodable 的 keyDecodingStrategy 把下划线改坏。
+/// 一条影片。字段名保持 macCMS 的 vod_xxx 原样，避免 keyDecodingStrategy 把下划线改坏。
 struct VodItem: Decodable, Hashable {
-    let vod_id: Int?
-    let vod_name: String?
-    let vod_pic: String?
-    let vod_remarks: String?
-    let vod_year: String?
-    let vod_area: String?
-    let vod_lang: String?
-    let vod_actor: String?
-    let vod_director: String?
-    let vod_content: String?
-    let vod_blurb: String?
-    let vod_time: String?
-    let vod_score: String?
-    let type_id: Int?
-    let type_name: String?
+    let vodID: Int?
+    let vodName: String?
+    let vodPic: String?
+    let vodRemarks: String?
+    let vodYear: String?
+    let vodArea: String?
+    let vodLang: String?
+    let vodActor: String?
+    let vodDirector: String?
+    let vodContent: String?
+    let vodBlurb: String?
+    let vodTime: String?
+    let vodScore: String?
+    let typeID: Int?
+    let typeName: String?
     /// 线路名，$$$ 分隔，如 "feifan$$$ffm3u8"
-    let vod_play_from: String?
+    let playFrom: String?
     /// 剧集，$$$ 分线路，# 分集，$ 分「集名$地址」
-    let vod_play_url: String?
+    let playURL: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case vodID = "vod_id"
+        case vodName = "vod_name"
+        case vodPic = "vod_pic"
+        case vodRemarks = "vod_remarks"
+        case vodYear = "vod_year"
+        case vodArea = "vod_area"
+        case vodLang = "vod_lang"
+        case vodActor = "vod_actor"
+        case vodDirector = "vod_director"
+        case vodContent = "vod_content"
+        case vodBlurb = "vod_blurb"
+        case vodTime = "vod_time"
+        case vodScore = "vod_score"
+        case typeID = "type_id"
+        case typeName = "type_name"
+        case playFrom = "vod_play_from"
+        case playURL = "vod_play_url"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        vodID = c.flexibleInt(.vodID)
+        vodName = c.flexibleString(.vodName)
+        vodPic = c.flexibleString(.vodPic)
+        vodRemarks = c.flexibleString(.vodRemarks)
+        vodYear = c.flexibleString(.vodYear)
+        vodArea = c.flexibleString(.vodArea)
+        vodLang = c.flexibleString(.vodLang)
+        vodActor = c.flexibleString(.vodActor)
+        vodDirector = c.flexibleString(.vodDirector)
+        vodContent = c.flexibleString(.vodContent)
+        vodBlurb = c.flexibleString(.vodBlurb)
+        vodTime = c.flexibleString(.vodTime)
+        vodScore = c.flexibleString(.vodScore)
+        typeID = c.flexibleInt(.typeID)
+        typeName = c.flexibleString(.typeName)
+        playFrom = c.flexibleString(.playFrom)
+        playURL = c.flexibleString(.playURL)
+    }
 }
 
 // MARK: - 界面模型
@@ -125,13 +225,9 @@ struct CinemaSource: Identifiable, Hashable {
 
     /// 内置源清单：6 个 JSON + 千千 + 凡客。
     /// 顺序就是设置页里的顺序，第一个是默认源。
+    /// 排序依据（2026-12-09 实测）：前四个的 m3u8 直连可播；
+    /// 非凡 / 百度的 CDN 对大陆 IP 返 403，放后面当备选。
     static let builtIn: [CinemaSource] = [
-        CinemaSource(
-            id: "ffzy", name: "非凡资源",
-            baseURL: "https://api.ffzyapi.com/",
-            kind: .macCMS,
-            homeURL: "https://www.ffzyapi.com/"
-        ),
         CinemaSource(
             id: "wujin", name: "无尽资源",
             baseURL: "https://api.wujinapi.me/",
@@ -145,12 +241,6 @@ struct CinemaSource: Identifiable, Hashable {
             homeURL: "https://www.zuidazy.com/"
         ),
         CinemaSource(
-            id: "bdzy", name: "百度资源",
-            baseURL: "https://api.apibdzy.com/",
-            kind: .macCMS,
-            homeURL: "https://www.apibdzy.com/"
-        ),
-        CinemaSource(
             id: "360zy", name: "360 资源",
             baseURL: "https://www.360zy.com/",
             kind: .macCMS,
@@ -161,6 +251,18 @@ struct CinemaSource: Identifiable, Hashable {
             baseURL: "https://caiji.moduapi.cc/",
             kind: .macCMS,
             homeURL: "https://www.moduapi.cc/"
+        ),
+        CinemaSource(
+            id: "ffzy", name: "非凡资源",
+            baseURL: "https://api.ffzyapi.com/",
+            kind: .macCMS,
+            homeURL: "https://www.ffzyapi.com/"
+        ),
+        CinemaSource(
+            id: "bdzy", name: "百度资源",
+            baseURL: "https://api.apibdzy.com/",
+            kind: .macCMS,
+            homeURL: "https://www.apibdzy.com/"
         ),
         CinemaSource(
             id: "qianqian", name: "千千影视",
@@ -202,7 +304,6 @@ enum CinemaParser {
         s = s.replacingOccurrences(of: "</p>", with: "\n")
         s = stripTags(s)
         s = decodeEntities(s)
-        // 连续空白压成单个换行/空格，保留段落感
         s = s.replacingOccurrences(of: "\u{00A0}", with: " ")
         while s.contains("\n\n\n") {
             s = s.replacingOccurrences(of: "\n\n\n", with: "\n\n")
@@ -232,7 +333,7 @@ enum CinemaParser {
         return out
     }
 
-    /// 集名归一化："第01集" → "第1集"，"更新至第12集" → "第12集"。
+    /// 集名归一化："第01集" → "第1集"。
     /// 没有「第 N 集」的（正片 / 20260905期 / 预告）原样返回。
     static func normalizeEpisodeName(_ raw: String) -> String {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -267,11 +368,11 @@ enum CinemaParser {
                 if text.isEmpty { continue }
                 let parts = text.components(separatedBy: "$")
                 if parts.count >= 2 {
-                    let url = clean(parts[1])
-                    if url.isEmpty { continue }
+                    let link = clean(parts[1])
+                    if link.isEmpty { continue }
                     var name = clean(parts[0])
                     if name.isEmpty { name = "第\(epIndex + 1)集" }
-                    episodes.append(CinemaEpisode(name: name, url: url))
+                    episodes.append(CinemaEpisode(name: name, url: link))
                 } else if parts.count == 1, text.hasPrefix("http") {
                     // 整条线路只有裸地址，没集名
                     episodes.append(CinemaEpisode(name: "正片", url: text))
@@ -287,42 +388,42 @@ enum CinemaParser {
 
     /// VodItem → 列表卡片。
     static func toItem(_ raw: VodItem, sourceID: String) -> CinemaItem? {
-        let title = clean(raw.vod_name)
+        let title = clean(raw.vodName)
         guard !title.isEmpty else { return nil }
-        let id = raw.vod_id.map(String.init) ?? title
+        let id = raw.vodID.map(String.init) ?? title
         return CinemaItem(
             id: "\(sourceID)-\(id)",
             title: title,
-            poster: clean(raw.vod_pic).isEmpty ? nil : clean(raw.vod_pic),
-            note: clean(raw.vod_remarks).isEmpty ? nil : clean(raw.vod_remarks),
-            year: clean(raw.vod_year).isEmpty ? nil : clean(raw.vod_year),
-            area: clean(raw.vod_area).isEmpty ? nil : clean(raw.vod_area),
-            typeName: clean(raw.type_name).isEmpty ? nil : clean(raw.type_name),
-            score: clean(raw.vod_score).isEmpty ? nil : clean(raw.vod_score),
+            poster: clean(raw.vodPic).isEmpty ? nil : clean(raw.vodPic),
+            note: clean(raw.vodRemarks).isEmpty ? nil : clean(raw.vodRemarks),
+            year: clean(raw.vodYear).isEmpty ? nil : clean(raw.vodYear),
+            area: clean(raw.vodArea).isEmpty ? nil : clean(raw.vodArea),
+            typeName: clean(raw.typeName).isEmpty ? nil : clean(raw.typeName),
+            score: clean(raw.vodScore).isEmpty ? nil : clean(raw.vodScore),
             sourceID: sourceID
         )
     }
 
     /// VodItem → 详情。
     static func toDetail(_ raw: VodItem, sourceID: String) -> CinemaDetail? {
-        let title = clean(raw.vod_name)
+        let title = clean(raw.vodName)
         guard !title.isEmpty else { return nil }
-        let id = raw.vod_id.map(String.init) ?? title
-        var synopsis = plainText(raw.vod_content)
-        if synopsis.isEmpty { synopsis = plainText(raw.vod_blurb) }
+        let id = raw.vodID.map(String.init) ?? title
+        var synopsis = plainText(raw.vodContent)
+        if synopsis.isEmpty { synopsis = plainText(raw.vodBlurb) }
         return CinemaDetail(
             id: "\(sourceID)-\(id)",
             title: title,
-            poster: clean(raw.vod_pic).isEmpty ? nil : clean(raw.vod_pic),
-            note: clean(raw.vod_remarks).isEmpty ? nil : clean(raw.vod_remarks),
-            year: clean(raw.vod_year).isEmpty ? nil : clean(raw.vod_year),
-            area: clean(raw.vod_area).isEmpty ? nil : clean(raw.vod_area),
-            typeName: clean(raw.type_name).isEmpty ? nil : clean(raw.type_name),
-            score: clean(raw.vod_score).isEmpty ? nil : clean(raw.vod_score),
-            director: clean(raw.vod_director).isEmpty ? nil : clean(raw.vod_director),
-            actors: clean(raw.vod_actor).isEmpty ? nil : clean(raw.vod_actor),
+            poster: clean(raw.vodPic).isEmpty ? nil : clean(raw.vodPic),
+            note: clean(raw.vodRemarks).isEmpty ? nil : clean(raw.vodRemarks),
+            year: clean(raw.vodYear).isEmpty ? nil : clean(raw.vodYear),
+            area: clean(raw.vodArea).isEmpty ? nil : clean(raw.vodArea),
+            typeName: clean(raw.typeName).isEmpty ? nil : clean(raw.typeName),
+            score: clean(raw.vodScore).isEmpty ? nil : clean(raw.vodScore),
+            director: clean(raw.vodDirector).isEmpty ? nil : clean(raw.vodDirector),
+            actors: clean(raw.vodActor).isEmpty ? nil : clean(raw.vodActor),
             synopsis: synopsis,
-            lines: parseLines(from: raw.vod_play_from, url: raw.vod_play_url),
+            lines: parseLines(from: raw.playFrom, url: raw.playURL),
             sourceID: sourceID
         )
     }
