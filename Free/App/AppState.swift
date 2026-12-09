@@ -927,16 +927,12 @@ final class AppStore: ObservableObject {
     }
 
     /// 各站搜索地址（实测）：MoonTV /search?q=；注视影视 /filter?search=；
-    /// 千千影视 /vodsearch.html?wd=；看看鸭 /search/-------------.html?wd=
-    ///（.html 前 13 个连字符，别数错）；凡客影视 /channel?keywords=。
+    /// 影视分区现在全原生（不走这里）；这里只服务漫画/小说/游戏等网页分区。
     /// 未知站用最常见的 /search?q=，搜不出来再单独加。
     func searchURL(for origin: String, host: String, title: String) -> String {
         let q = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? title
         let base = origin.trimmingCharacters(in: CharacterSet(charactersIn: "/").union(.whitespaces))
         if host.contains("gazes.top") { return "\(base)/filter?search=\(q)" }
-        if host.contains("qqys01.com") { return "\(base)/vodsearch.html?wd=\(q)" }
-        if host.contains("kankanya.me") { return "\(base)/search/-------------.html?wd=\(q)" }
-        if host.contains("fktv.me") { return "\(base)/channel?keywords=\(q)" }
         return "\(base)/search?q=\(q)"
     }
 
@@ -1547,15 +1543,10 @@ final class AppStore: ObservableObject {
         return isMangaHost(host)
     }
 
-    /// 影视 host：MoonTV（基础地址 host）、注视影视、千千影视、看看鸭影视、凡客影视
-    /// + 追光影视（仅作 trusted-host 保留）。
+    /// 影视 host：只剩自定义源（内置源全是 macCMS JSON，不走 WebView）。
+    /// 旧的千千/凡客/注视/看看鸭 域名已清理（2026-12-10）。
     func isVideoHost(_ host: String) -> Bool {
         let h = host.lowercased()
-        if hostMatches(h, "gazes.top") { return true }
-        if hostMatches(h, "www.qqys01.com") { return true }
-        if hostMatches(h, "www.kankanya.me") { return true }
-        if hostMatches(h, "fktv.me") { return true }
-        if hostMatches(h, "z02.zgtv.online") { return true }
         let trusted = baseHost()
         if !trusted.isEmpty && hostMatches(h, trusted) { return true }
         return matchesCustom(host: h, prefix: "video")
