@@ -594,12 +594,18 @@ struct ContentView: View {
             RecommendView(store: store.recommend, onHomeClick: { store.showHome() })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .movie:
-            // 影视：全原生。6 个 macCMS JSON 源 + 千千/凡客，播放器自己管切集。
-            CinemaSection(
-                store: store.cinema,
-                onHomeClick: { store.showHome() }
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // 影视：macCMS 源全原生；千千/凡客 播放时转网页版（那两个站没直链）。
+            if store.webModeSections.contains(0) {
+                WebSectionView(section: 0, store: store)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                CinemaSection(
+                    store: store.cinema,
+                    onHomeClick: { store.showHome() },
+                    onOpenWeb: { url in store.enterWebMode(section: 0, url: url) }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         case .manga:
             // 漫画：默认原生浏览/详情/阅读器；解析失败或深链进网页版时用 WebSectionView。
             if store.webModeSections.contains(1) {
