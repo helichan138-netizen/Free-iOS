@@ -21,6 +21,14 @@ enum EdgeSwipeTapGuard {
     }
 }
 
+/// 全屏播放器开关标记：影视原生播放器（CinemaPlayerView）打开时置 true。
+/// 边缘返回手势要认这个 —— 播放器里拖进度条经常从左边缘起手，
+/// 不挡住就会被全局 UIScreenEdgePanGestureRecognizer 抢走，直接退回上一页
+/// （2026-12-10 用户报「拉进度条会返回主页」）。
+enum FullscreenPlayerGate {
+    static var isOpen = false
+}
+
 @main
 struct FreeApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
@@ -280,7 +288,11 @@ struct ContentView: View {
             // UIKit 边缘手势接管（ToolsEdgePanInstaller），滚动不再有竞争者。
             // 只在列表页拆会让开关随 selectedTool 翻转、列表滚动位置丢掉，
             // 所以整个 tools 模式统一不挂（见 ToolsEdgePanInstaller 的注释）。
-            .simultaneousGestureIfEnabled(edgeSwipeGesture, enabled: store.mode != .tools)
+            // 全屏播放器打开时也不挂：拖进度条不能触发返回。
+            .simultaneousGestureIfEnabled(
+                edgeSwipeGesture,
+                enabled: store.mode != .tools && !FullscreenPlayerGate.isOpen
+            )
             // 启动画面：首屏完成前显示。
             if store.splashVisible {
                 ZStack {
@@ -367,6 +379,7 @@ struct ContentView: View {
                 guard let store = store else { return false }
                 return store.mode != .home
                     && store.nativePlayerRequest == nil
+                    && !FullscreenPlayerGate.isOpen
                     && !store.splashVisible
                     && !store.settingsOpen
             }
