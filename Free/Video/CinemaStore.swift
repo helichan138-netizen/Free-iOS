@@ -421,7 +421,8 @@ final class CinemaStore: ObservableObject {
             episodes: line.episodes,
             index: episodeIndex,
             streamURL: episode.url,
-            source: source
+            source: source,
+            otherLines: (detail?.lines ?? []).filter { $0.name != line.name }
         )
         playbackRequest = request
         return request
@@ -448,6 +449,28 @@ struct CinemaPlaybackRequest: Identifiable {
     let index: Int
     let streamURL: String
     let source: CinemaSource
+    /// 同一部片的其他线路（播放失败时换线路用）。
+    let otherLines: [CinemaLine]
+
+    init(
+        title: String,
+        poster: String?,
+        lineName: String,
+        episodes: [CinemaEpisode],
+        index: Int,
+        streamURL: String,
+        source: CinemaSource,
+        otherLines: [CinemaLine] = []
+    ) {
+        self.title = title
+        self.poster = poster
+        self.lineName = lineName
+        self.episodes = episodes
+        self.index = index
+        self.streamURL = streamURL
+        self.source = source
+        self.otherLines = otherLines
+    }
 
     var currentEpisode: CinemaEpisode? {
         guard index >= 0, index < episodes.count else { return nil }
@@ -456,6 +479,15 @@ struct CinemaPlaybackRequest: Identifiable {
 
     var hasNext: Bool { index + 1 < episodes.count }
     var hasPrevious: Bool { index > 0 }
+
+    /// macCMS 源给的 vod_play_url 一定是直链（m3u8 / mp4 / 分享路径），
+    /// 不需要 WebView 探流；千千 / 凡客的选集地址是播放页，才要探。
+    var needsStreamProbe: Bool {
+        switch source.kind {
+        case .macCMS: return false
+        case .qianqian, .fanke: return !VideoStreamProbe.isStreamUrl(streamURL)
+        }
+    }
 
     /// 播放器里显示的主标题：「片名 第N集」。
     var displayTitle: String {
@@ -474,7 +506,8 @@ struct CinemaPlaybackRequest: Identifiable {
             episodes: episodes,
             index: nextIndex,
             streamURL: episodes[nextIndex].url,
-            source: source
+            source: source,
+            otherLines: otherLines
         )
     }
 
@@ -488,7 +521,24 @@ struct CinemaPlaybackRequest: Identifiable {
             episodes: episodes,
             index: newIndex,
             streamURL: episodes[newIndex].url,
-            source: source
+            source: source,
+            otherLines: otherLines
+        )
+    }
+
+    /// 换到另一条线路的同一集（该线路集数不够就取最后一集）。
+    func switching(to line: CinemaLine) -> CinemaPlaybackRequest? {
+        guard !line.episodes.isEmpty else { return nil }
+        let target = min(max(index, 0), line.episodes.count - 1)
+        return CinemaPlaybackRequest(
+            title: title,
+            poster: poster,
+            lineName: line.name,
+            episodes: line.episodes,
+            index: target,
+            streamURL: line.episodes[target].url,
+            source: source,
+            otherLines: otherLines.filter { $0.name != line.name }
         )
     }
 }
