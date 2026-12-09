@@ -835,6 +835,17 @@ final class AppStore: ObservableObject {
         // 原生网页分区（0-3）：有明确地址（深链/继续看/追更）走网页版，
         // 否则走原生界面（不碰 WebView，只停掉可能在播的视频）。
         if section <= 3 {
+            // 影视分区全原生：任何入口（首页 / 盲盒 / 深链 / 搜索）都进原生界面，
+            // 不再回落到 WebView。带关键词的入口转成原生搜索。
+            if section == 0 {
+                webModeSections.remove(0)
+                webEngine.pauseAllVideos()
+                if let keyword = Self.searchKeyword(from: urlOverride) {
+                    cinema.searchText = keyword
+                }
+                AppLog.log("进分区 section=0 原生")
+                return
+            }
             if urlOverride != nil || restoreLastPage {
                 let url = urlOverride ?? sectionLastURL[section] ?? currentSourceURL(for: section)
                 guard !url.isEmpty else { return }
@@ -842,7 +853,6 @@ final class AppStore: ObservableObject {
                 enterWebMode(section: section, url: url, restoreScrollY: restoreY)
                 return
             }
-            // 影视分区全原生（6 个 JSON 源 + 千千/凡客），不再有「必须走网页版」的源。
             webModeSections.remove(section)
             webEngine.pauseAllVideos()
             AppLog.log("进分区 section=\(section) 原生")
@@ -881,9 +891,32 @@ final class AppStore: ObservableObject {
         webEngine.load(url, restoreScrollY: restoreScrollY)
     }
 
+    /// 从搜索地址里抠关键词（影视分区原生搜索用）：
+    /// 认 wd= / q= / search= / keywords= 四个参数名，都取不到返回 nil。
+    static func searchKeyword(from urlString: String?) -> String? {
+        guard let urlString = urlString,
+              let url = URL(string: urlString),
+              let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let items = comps.queryItems else { return nil }
+        let keys = ["wd", "q", "search", "keywords"]
+        for key in keys {
+            if let value = items.first(where: { $0.name == key })?.value {
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            }
+        }
+        return nil
+    }
+
     /// 随机盲盒搜标题：抽到的片名直接在该分区当前源里搜，出搜索结果（成品），
     /// 而不是只打开源首页再让用户自己搜。
     func openBlindSearch(section: Int, title: String) {
+        // 影视分区全原生：直接把关键词塞进原生搜索框，不走 URL 那套。
+        if section == 0 {
+            cinema.searchText = title
+            enterSection(0, urlOverride: nil)
+            return
+        }
         let base = currentSourceURL(for: section)
         guard let baseURL = URL(string: base), let host = baseURL.host else {
             enterSection(section, urlOverride: searchURL(for: base, host: "", title: title))
@@ -1377,6 +1410,7 @@ final class AppStore: ObservableObject {
         homeOrder.map { section in
             let subtitle: String
             switch section {
+            case 0: subtitle = "\(CinemaSource.builtIn.count) 个源"
             case 4: subtitle = "今天吃什么"
             case 5: subtitle = "每天学一点"
             case 6: subtitle = "每日新鲜事"
