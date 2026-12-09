@@ -207,11 +207,15 @@ struct CinemaDetail: Hashable {
 
 // MARK: - 源定义
 
-/// 源的类型：JSON 走 macCMS 接口，HTML 走正则解析。
+/// 源的类型：目前只有 macCMS JSON 接口一种。
+///
+/// 曾经保留过「千千影视 / 凡客影视」两个 HTML 源，2026-12-10 按用户要求移除，
+/// 原因是这两个站给不出直链：
+/// - 千千：播放页 player_data.url 是 base64→urlencode 的腾讯视频网页链接，不是流；
+/// - 凡客：signed_lines 模式，地址由 JS 用 MD5 算签名，HTML 里没有 m3u8。
+/// 两者都只能塞 WebView 让网页自己播，体验和原生差太多，不值得留。
 enum CinemaSourceKind: String, Hashable {
     case macCMS
-    case qianqian
-    case fanke
 }
 
 /// 一个影视源。
@@ -223,11 +227,11 @@ struct CinemaSource: Identifiable, Hashable {
     /// 站点首页（Referer 兜底 + 「在浏览器打开」用）。
     let homeURL: String
 
-    /// 内置源清单：6 个 JSON + 千千 + 凡客。
+    /// 内置源清单：5 个 macCMS JSON 源。
     /// 顺序就是设置页里的顺序，第一个是默认源。
-    /// 排序依据（2026-12-10 实测）：前几个的 m3u8 直连可播；
+    /// 排序依据（2026-12-10 实测）：魔都 / 最大 / 360 最稳；
     /// 非凡 / 百度的 CDN 对部分 IP 返 403，放后面当备选。
-    /// 无尽资源（api.wujinapi.me）已按用户要求移除（2026-12-10）。
+    /// 无尽资源（api.wujinapi.me）已按用户要求移除。
     static let builtIn: [CinemaSource] = [
         CinemaSource(
             id: "zuidazy", name: "最大资源",
@@ -258,18 +262,6 @@ struct CinemaSource: Identifiable, Hashable {
             baseURL: "https://api.apibdzy.com/",
             kind: .macCMS,
             homeURL: "https://www.apibdzy.com/"
-        ),
-        CinemaSource(
-            id: "qianqian", name: "千千影视",
-            baseURL: "https://www.qqys01.com/",
-            kind: .qianqian,
-            homeURL: "https://www.qqys01.com/"
-        ),
-        CinemaSource(
-            id: "fanke", name: "凡客影视",
-            baseURL: "https://fktv.me/",
-            kind: .fanke,
-            homeURL: "https://fktv.me/"
         ),
     ]
 
