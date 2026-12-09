@@ -135,7 +135,7 @@ struct CinemaPlayerView: View {
         AppLog.log("播放开始 源=\(request.source.name) 线路=\(request.lineName) 集=\(request.currentEpisode?.name ?? "?")")
         AppLog.log("  地址=\(request.streamURL.prefix(120))")
 
-        // 1) 非凡资源的 /share/ 分享页：拉页面抠出带签名的 m3u8
+        // 非凡资源的 /share/ 分享页：拉页面抠出带签名的 m3u8
         if request.streamURL.contains("/share/") {
             resolvingStream = true
             let pageURL = request.streamURL
@@ -159,28 +159,8 @@ struct CinemaPlayerView: View {
             return
         }
 
-        // 2) macCMS 源给的地址就是直链，直接喂 AVPlayer
-        if !request.needsStreamProbe {
-            attachPlayer(urlString: request.streamURL)
-            return
-        }
-
-        // 3) 千千/凡客的选集地址是播放页，要用隐藏 WebView 探直链
-        resolvingStream = true
-        AppLog.log("  播放页，开始探流")
-        CinemaStreamResolver.shared.resolve(pageURL: request.streamURL) { resolved in
-            DispatchQueue.main.async {
-                resolvingStream = false
-                guard let resolved = resolved, !resolved.isEmpty else {
-                    buffering = false
-                    errorText = "这个源没解析出播放地址，换个线路或换个源试试"
-                    AppLog.log("  探流失败")
-                    return
-                }
-                AppLog.log("  探流成功=\(resolved.prefix(120))")
-                attachPlayer(urlString: resolved)
-            }
-        }
+        // macCMS 源给的地址就是直链，直接喂 AVPlayer
+        attachPlayer(urlString: request.streamURL)
     }
 
     private func attachPlayer(urlString: String) {
