@@ -132,15 +132,16 @@ struct CinemaPlayerView: View {
         errorText = nil
         buffering = true
         resumeApplied = false
+        AppLog.log("播放开始 源=\(request.source.name) 线路=\(request.lineName) 集=\(request.currentEpisode?.name ?? "?")")
+        AppLog.log("  地址=\(request.streamURL.prefix(120))")
 
         // 1) 非凡资源的 /share/ 分享页：拉页面抠出带签名的 m3u8
         if request.streamURL.contains("/share/") {
             resolvingStream = true
             let pageURL = request.streamURL
             let referer = request.source.homeURL
+            AppLog.log("  分享页，开始解析")
             // CinemaPlayerView 是 struct，闭包里不能 [weak self]。
-            // 用 DispatchQueue.main.async 回主线程写状态（@State 是 nonmutating set，
-            // 在闭包里改没问题）。
             Task {
                 let resolved = await CinemaAPI.shared.resolveSharePage(pageURL, referer: referer)
                 DispatchQueue.main.async {
@@ -148,8 +149,10 @@ struct CinemaPlayerView: View {
                     guard let resolved = resolved, !resolved.isEmpty else {
                         buffering = false
                         errorText = "这个分享页没解析出播放地址，换个线路试试"
+                        AppLog.log("  分享页解析失败")
                         return
                     }
+                    AppLog.log("  分享页解析成功=\(resolved.prefix(120))")
                     attachPlayer(urlString: resolved)
                 }
             }
@@ -164,14 +167,17 @@ struct CinemaPlayerView: View {
 
         // 3) 千千/凡客的选集地址是播放页，要用隐藏 WebView 探直链
         resolvingStream = true
+        AppLog.log("  播放页，开始探流")
         CinemaStreamResolver.shared.resolve(pageURL: request.streamURL) { resolved in
             DispatchQueue.main.async {
                 resolvingStream = false
                 guard let resolved = resolved, !resolved.isEmpty else {
                     buffering = false
                     errorText = "这个源没解析出播放地址，换个线路或换个源试试"
+                    AppLog.log("  探流失败")
                     return
                 }
+                AppLog.log("  探流成功=\(resolved.prefix(120))")
                 attachPlayer(urlString: resolved)
             }
         }
@@ -181,10 +187,12 @@ struct CinemaPlayerView: View {
         guard let url = URL(string: urlString) else {
             buffering = false
             errorText = "播放地址不合法"
+            AppLog.log("  播放地址不合法: \(urlString.prefix(120))")
             return
         }
+        AppLog.log("  喂 AVPlayer: \(urlString.prefix(120))")
 
-        var headers: [String: String] = ["User-Agent": CinemaAPI.UA]
+        var headers: [String: String] = ["User-Agent": CinemaAPI.streamUA]
         headers["Referer"] = request.source.homeURL
 
         let asset = AVURLAsset(
@@ -203,9 +211,6 @@ struct CinemaPlayerView: View {
         player.replaceCurrentItem(with: item)
         player.actionAtItemEnd = .pause
         player.automaticallyWaitsToMinimizeStalling = true
-
-        // 关键：让 AVPlayer 尽量容忍卡顿，别一 seek 就断流
-        player.currentItem?.preferredPeakBitRate = 0
 
         player.play()
         isPlaying = true
@@ -777,8 +782,15 @@ struct CinemaPlayerView: View {
 
         if item.status == .failed && errorText == nil {
             let raw = item.error?.localizedDescription ?? "播放失败"
-            // 分享页签名 / CDN 有时效和 IP 绑定：WiFi 解析出的地址切蜂窝就 403。
-            // 这种情况重试一次会重新拿签名，比干看着报错有用。
+            // 把 AVFoundation 的底层错误码也写进日志，方便定位
+            if let err = item.error as NSError? {
+                AppLog.log("播放失败 code=\(err.code) domain=\(err.domain)")
+                AppLog.log("  描述=\(err.localizedDescription)")
+                if let underlying = err.userInfo[NSUnderlyingErrorKey] as? NSError {
+                    AppLog.log("  底层 code=\(underlying.code) domain=\(underlying.domain)")
+                    AppLog.log("  底层描述=\(underlying.localizedDescription)")
+                }
+            }
             if raw.contains("403") || raw.contains("401") || raw.contains("forbidden")
                 || raw.contains("Forbidden") {
                 errorText = "播放地址失效（换了网络或过了有效期），点「重试」会重新获取"
