@@ -383,12 +383,6 @@ final class AppStore: ObservableObject {
         webEngine.onNativePlayerRequest = { [weak self] request in
             self?.nativePlayerRequest = request
         }
-        // 自动登录是否允许：MoonTV 登录页出现时自动填密码提交
-        //（url 含 /login 且是影视站；密码本身在模块 B 的 WebJS 里引用 Secrets）。
-        webEngine.autoLoginAllowed = { [weak self] url in
-            guard let self = self else { return false }
-            return url.contains("/login") && self.isVideoUrl(url)
-        }
         // 当前是不是影视分区（模块 B 的原生播放门控用）。
         webEngine.isMovieSection = { [weak self] in
             self?.mode == .movie
