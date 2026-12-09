@@ -6,6 +6,7 @@
 // - 海报走 CachedCoverImage（磁盘缓存，重复进不重新下载）；
 // - 滚到最后一个格子才触发加载更多。
 
+import Foundation
 import SwiftUI
 import UIKit
 
@@ -363,8 +364,8 @@ struct CinemaPosterCard: View {
 
 // MARK: - 海报图
 
-/// 海报：走 CoverImageCache 的磁盘缓存（与推荐分区同一套），失败显示胶片占位。
-/// 不用 AsyncImage —— 它每次滚出滚回都会重新下载，网格滚动会一直闪。
+/// 海报：走影视专用图片缓存（与推荐分区共用磁盘目录，但请求头不同），
+/// 失败显示胶片占位。不用 AsyncImage —— 它每次滚出滚回都会重新下载。
 struct CinemaPosterImage: View {
     let urlString: String?
 
@@ -398,13 +399,105 @@ struct CinemaPosterImage: View {
             failed = true
             return
         }
-        CoverImageCache.fetch(urlString: raw) { img in
+        CinemaImageCache.fetch(urlString: raw) { img in
             if let img = img {
                 image = img
             } else {
                 failed = true
             }
         }
+    }
+}
+
+// MARK: - 影视图片缓存
+
+/// 影视海报专用缓存。跟推荐分区那套分开的理由：
+/// 采集站的图床（360 的 www.imgzy360.com:7788 等）对 UA / Referer 挑剔，
+/// 推荐分区那套发的是 iOS UA + 豆瓣 Referer，拿 403。
+/// 这里统一发桌面 Chrome UA + 源站 Referer，并落同一份磁盘缓存。
+enum CinemaImageCache {
+
+    static let memory = NSCache<NSString, UIImage>()
+
+    static let dir: URL = {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
+        let d = base.appendingPathComponent("cinema-posters", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+
+    static func fileURL(for urlString: String) -> URL {
+        // 用稳定哈希：Swift 的 hashValue 每次启动都变，不能用
+        var hash: UInt64 = 1469598103934665603
+        for byte in urlString.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 1099511628211
+        }
+        return dir.appendingPathComponent(String(hash, radix: 16))
+    }
+
+    static func load(urlString: String) -> UIImage? {
+        if let img = memory.object(forKey: urlString as NSString) { return img }
+        let f = fileURL(for: urlString)
+        guard let data = try? Data(contentsOf: f), let img = UIImage(data: data) else { return nil }
+        memory.setObject(img, forKey: urlString as NSString)
+        return img
+    }
+
+    static func save(_ image: UIImage, urlString: String) {
+        memory.setObject(image, forKey: urlString as NSString)
+        let f = fileURL(for: urlString)
+        if let data = image.jpegData(compressionQuality: 0.85) {
+            try? data.write(to: f, options: .atomic)
+        }
+    }
+
+    /// 取图：先读缓存，没有就下载。桌面 UA + 源站 Referer。
+    static func fetch(urlString: String, completion: @escaping (UIImage?) -> Void) {
+        if let cached = load(urlString: urlString) {
+            completion(cached)
+            return
+        }
+        guard let url = URL(string: urlString) else {
+            completion(nil)
+            return
+        }
+        var req = URLRequest(url: url, timeoutInterval: 15)
+        req.setValue(CinemaAPI.UA, forHTTPHeaderField: "User-Agent")
+        req.setValue("image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
+        if let host = url.host {
+            req.setValue("https://\(host)/", forHTTPHeaderField: "Referer")
+        }
+        URLSession.shared.dataTask(with: req) { data, response, _ in
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            guard let data = data, (200...299).contains(code), let img = UIImage(data: data) else {
+                DispatchQueue.main.async { completion(nil) }
+                return
+            }
+            save(img, urlString: urlString)
+            DispatchQueue.main.async { completion(img) }
+        }.resume()
+    }
+
+    /// 清缓存（设置页用）。
+    static func clear() {
+        memory.removeAllObjects()
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
+        ) else { return }
+        for f in files { try? FileManager.default.removeItem(at: f) }
+    }
+
+    /// 当前占用字节数。
+    static func size() -> Int64 {
+        guard let files = try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]
+        ) else { return 0 }
+        var total: Int64 = 0
+        for f in files {
+            total += Int64((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        }
+        return total
     }
 }
 
