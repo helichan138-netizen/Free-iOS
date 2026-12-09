@@ -7,6 +7,18 @@
 
 import Foundation
 
+/// 查询参数值的允许字符集：RFC 3986 unreserved（字母数字 + -._~）。
+/// 中文会被编码成 %E5%93%86 这种形式，`&` `=` `+` 空格都被编码。
+extension CharacterSet {
+    static let urlQueryValueAllowed: CharacterSet = {
+        var set = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyz")
+        set.insert(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+        set.insert(charactersIn: "0123456789")
+        set.insert(charactersIn: "-._~")
+        return set
+    }()
+}
+
 /// 网络层错误（给界面显示用）。
 enum CinemaAPIError: LocalizedError {
     case badURL
@@ -104,16 +116,31 @@ final class CinemaAPI {
 
     /// 拼接口地址。macCMS 的路径固定是 api.php/provide/vod/，
     /// baseURL 末尾有没有 / 都认。
+    ///
+    /// 不用 URLComponents + URLQueryItem：它会按 RFC 3986 重排参数顺序、
+    /// 还会把已经百分号编码的 `%` 再转义成 `%25`，实测导致搜索接口返 403
+    /// （2026-12-10 用户报「搜不了」）。这里手工拼，只对值做一次
+    /// addingPercentEncoding，顺序固定。
     private func endpoint(_ source: CinemaSource, query: [String: String]) -> URL? {
         var base = source.baseURL
         if !base.hasSuffix("/") { base += "/" }
-        var comps = URLComponents(string: base + "api.php/provide/vod/")
-        var items: [URLQueryItem] = []
-        for (key, value) in query.sorted(by: { $0.key < $1.key }) {
-            items.append(URLQueryItem(name: key, value: value))
+        var parts: [String] = []
+        // 固定顺序：ac 在最前，其余按名字排序（服务端对顺序不敏感，但固定更好排查）
+        let ordered = query.keys.sorted { a, b in
+            if a == "ac" { return true }
+            if b == "ac" { return false }
+            return a < b
         }
-        comps?.queryItems = items
-        return comps?.url
+        for key in ordered {
+            guard let value = query[key] else { continue }
+            let encoded = value.addingPercentEncoding(
+                withAllowedCharacters: .urlQueryValueAllowed
+            ) ?? value
+            parts.append("\(key)=\(encoded)")
+        }
+        let queryString = parts.joined(separator: "&")
+        let full = base + "api.php/provide/vod/" + (queryString.isEmpty ? "" : "?" + queryString)
+        return URL(string: full)
     }
 
     // MARK: - 列表
