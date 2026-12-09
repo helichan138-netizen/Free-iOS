@@ -42,9 +42,24 @@ final class CinemaAPI {
 
     static let shared = CinemaAPI()
 
-    /// 桌面 Chrome UA：跟 NativePlayerView 里的 VIDEO_UA 保持一致，
-    /// 采集站按 UA 分流（移动 UA 会返回精简页或直接拦）。
-    static let UA = VIDEO_UA
+    /// 接口请求用的 UA：**iOS Safari**。
+    ///
+    /// 为什么不用桌面 Chrome UA（2026-12-10 踩的坑）：
+    /// 最大资源 / 魔都资源都挂在 Cloudflare 后面（响应头带 cf-ray）。
+    /// Cloudflare 会核对 TLS 指纹和 UA 是否自洽 —— iOS 的 URLSession 发出
+    /// 的是 iOS 的 TLS 指纹，却自称 Windows Chrome，直接被判成机器人返 403。
+    /// 桌面端测同一个接口全 200，真机上全 403，就是这个原因。
+    static let apiUA =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) " +
+        "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 " +
+        "Mobile/15E148 Safari/604.1"
+
+    /// 播放流请求用的 UA：桌面 Chrome。
+    /// CDN 那边的防盗链按桌面 UA 放行，换 iOS UA 反而可能被拦。
+    static let streamUA = VIDEO_UA
+
+    /// 兼容旧调用点（原来只有 UA 一个常量）。
+    static let UA = apiUA
 
     private let session: URLSession
 
@@ -65,51 +80,71 @@ final class CinemaAPI {
 
     // MARK: - 请求
 
-    /// 拉一个 URL 并解码成 T。retry 为 true 时失败重试一次。
+    /// 拉一个 URL 并解码成 T。
+    /// 双重 UA 回退：先用 iOS UA（Cloudflare 认这个），403 就换桌面 UA 再试。
     private func request<T: Decodable>(
         _ type: T.Type,
         url: URL,
         referer: String?,
         retry: Bool = true
     ) async throws -> T {
-        do {
-            let data = try await fetch(url: url, referer: referer)
-            guard !data.isEmpty else { throw CinemaAPIError.empty }
+        var lastError: Error = CinemaAPIError.empty
+
+        for (attempt, ua) in [Self.apiUA, Self.streamUA].enumerated() {
             do {
-                return try JSONDecoder().decode(T.self, from: data)
+                let data = try await fetch(url: url, referer: referer, userAgent: ua)
+                guard !data.isEmpty else { throw CinemaAPIError.empty }
+                do {
+                    return try JSONDecoder().decode(T.self, from: data)
+                } catch {
+                    // 解码失败不换 UA（换 UA 也救不了结构问题）
+                    throw CinemaAPIError.decode(String(describing: error))
+                }
+            } catch let e as CinemaAPIError {
+                lastError = e
+                if case .http(403) = e, attempt == 0, retry {
+                    AppLog.log("403，换桌面 UA 重试")
+                    continue
+                }
+                if case .network = e, attempt == 0, retry {
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                    continue
+                }
+                throw e
             } catch {
-                throw CinemaAPIError.decode(String(describing: error))
-            }
-        } catch {
-            guard retry else { throw error }
-            try await Task.sleep(nanoseconds: 400_000_000)
-            let data = try await fetch(url: url, referer: referer)
-            guard !data.isEmpty else { throw CinemaAPIError.empty }
-            do {
-                return try JSONDecoder().decode(T.self, from: data)
-            } catch {
-                throw CinemaAPIError.decode(String(describing: error))
+                lastError = error
+                throw CinemaAPIError.network("网络不通，检查连接后重试")
             }
         }
+        throw lastError
     }
 
     /// 裸取字节。
-    private func fetch(url: URL, referer: String?) async throws -> Data {
+    private func fetch(url: URL, referer: String?, userAgent: String) async throws -> Data {
         var req = URLRequest(url: url)
-        req.setValue(Self.UA, forHTTPHeaderField: "User-Agent")
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("zh-Hans-CN,zh;q=0.9", forHTTPHeaderField: "Accept-Language")
         if let referer = referer, !referer.isEmpty {
             req.setValue(referer, forHTTPHeaderField: "Referer")
         }
         do {
             let (data, response) = try await session.data(for: req)
-            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                throw CinemaAPIError.http(http.statusCode)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            if !(200...299).contains(code) {
+                // 把状态码和响应体开头打进日志：403 时能看出是 Cloudflare
+                // 挑战页还是源站拒绝，否则只能看到 "http(403)" 无从下手。
+                let preview = String(data: data.prefix(200), encoding: .utf8) ?? ""
+                AppLog.log("接口 \(code) url=\(url.absoluteString.prefix(140))")
+                AppLog.log("  响应=\(preview.replacingOccurrences(of: "\n", with: " "))")
+                throw CinemaAPIError.http(code)
             }
             return data
         } catch let e as CinemaAPIError {
             throw e
         } catch {
+            let ns = error as NSError
+            AppLog.log("网络错误 code=\(ns.code) domain=\(ns.domain) url=\(url.absoluteString.prefix(120))")
             throw CinemaAPIError.network("网络不通，检查连接后重试")
         }
     }
@@ -158,7 +193,7 @@ final class CinemaAPI {
         guard urlString.contains("/share/") else { return nil }
         guard let url = URL(string: urlString) else { return nil }
         do {
-            let data = try await fetch(url: url, referer: referer)
+            let data = try await fetch(url: url, referer: referer, userAgent: Self.streamUA)
             guard let html = String(data: data, encoding: .utf8) else { return nil }
             // 优先找 const url = "..."
             let patterns = [
