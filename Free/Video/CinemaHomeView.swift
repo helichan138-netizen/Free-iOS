@@ -463,7 +463,7 @@ enum CinemaImageCache {
             return
         }
         var req = URLRequest(url: url, timeoutInterval: 15)
-        req.setValue(CinemaAPI.UA, forHTTPHeaderField: "User-Agent")
+        req.setValue(CinemaAPI.streamUA, forHTTPHeaderField: "User-Agent")
         req.setValue("image/webp,image/apng,image/*,*/*;q=0.8", forHTTPHeaderField: "Accept")
         if let host = url.host {
             req.setValue("https://\(host)/", forHTTPHeaderField: "Referer")
