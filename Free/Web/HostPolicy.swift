@@ -97,21 +97,14 @@ enum HostPolicy {
         return isMangaHost(host)
     }
 
-    /// 影视：千千影视、凡客影视（2026-12-09 精简后只剩这两个网页源；
-    /// 6 个 macCMS JSON 源走原生网络层，不需要 WebView）。
-    /// 保留 gazes.top / kankanya.me / z02.zgtv.online 仅作 trusted-host，
-    /// 默认源里已删除，不要加回默认列表。
+    /// 影视：内置源全是 macCMS JSON，走原生网络层，不需要 WebView。
+    /// 旧的千千/凡客/注视/看看鸭 域名已清理（2026-12-10），只剩自定义源。
     static func isVideoHost(_ host: String?) -> Bool {
         isVideoHost(host, trustedHost: trustedHost)
     }
 
     static func isVideoHost(_ host: String?, trustedHost trusted: String) -> Bool {
         guard let host = host else { return false }
-        if hostMatches(host, "www.qqys01.com") { return true }
-        if hostMatches(host, "fktv.me") { return true }
-        if hostMatches(host, "gazes.top") { return true }
-        if hostMatches(host, "www.kankanya.me") { return true }
-        if hostMatches(host, "z02.zgtv.online") { return true }
         if !trusted.isEmpty && hostMatches(host, trusted) { return true }
         return matchesCustom(host, prefix: "video")
     }
