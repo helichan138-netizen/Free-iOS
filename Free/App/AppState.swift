@@ -101,7 +101,7 @@ let sectionDefs: [SectionDef] = [
         ]
     ),
     // 美食分区：原生界面（不走 WebView），这里留空数组；
-    // 城市招牌菜内置在 FoodData，菜谱走 HowToCook。
+    // 内容由 Food 模块提供（暮光菜谱：榜单 / 搜索 / 详情 / 收藏）。
     SectionDef(
         prefix: "food", label: "美食", selectorLabel: "美食",
         keepOneToast: "", addLabel: "",
@@ -324,7 +324,7 @@ final class AppStore: ObservableObject {
 
     // ---- 其它模块提供的引擎 / 控制器（合同类型，不由本模块定义） ----
     let webEngine = WebEngine()
-    /// 美食分区状态（原生界面，城市招牌菜 + HowToCook 菜谱）。
+    /// 美食分区状态（原生界面，暮光菜谱：榜单 / 搜索 / 详情 / 收藏）。
     let food = FoodStore()
     /// 学习分区状态（原生界面，词库/打卡/复习/听力进度都存在本地）。
     let learn = LearnStore()

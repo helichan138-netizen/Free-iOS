@@ -577,8 +577,8 @@ struct ContentView: View {
             MineScreen(store: store)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .food:
-            // 美食分区：原生界面（城市招牌菜 / HowToCook 菜谱），由 Food 模块渲染。
-            // onHomeClick 必须传：美食顶栏返回键和房子键都靠它回主页。
+            // 美食分区：暮光工具箱菜谱功能完整移植（榜单 / 搜索 / 详情 / 收藏）。
+            // onHomeClick 必须传：顶栏返回键和房子键都靠它回主页。
             FoodView(store: store.food, onHomeClick: { store.showHome() })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .learn:

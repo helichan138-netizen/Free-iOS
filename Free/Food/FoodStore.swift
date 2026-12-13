@@ -1,442 +1,579 @@
-// FoodStore.swift —— 美食分区状态（原生界面，不走 WebView）。
-// 推荐页：内置招牌菜数据（FoodData），城市默认广州、存 UserDefaults food_city。
-// 学做菜页：HowToCook（Anduin2017/HowToCook，Unlicense，374 道菜，
-// 10 个分类：荤菜/素菜/主食/汤与粥/早餐/水产/甜品/饮品/半成品加工/酱料）。
-// 内置数据离线优先：索引见 HowToCookBundled.swift（374 道）、详情见
-// howtocook-details.json（按 path 索引），进分区直接显示，不再等网络；
-// 网络只做后台刷新（jsDelivr 主、raw 兜底，15 秒超时 + iPhone UA），
-// 刷新失败也不报错，只提示显示内置数据；索引本地缓存（先显示缓存再刷新）。
-// 菜谱路径不手拼，从 README 链接里解析（两种形态：
-// dishes/<分类>/<菜名>.md 和 dishes/<分类>/<菜名>/<菜名>.md 文件夹形态）。
-// 单菜格式：预估烹饪难度（★）、预估卡路里、## 必备原料和工具（-/* bullet）、
-// ## 计算、## 操作（编号步骤）、## 附加内容。
-// “学做法”联动只挂确认有的 29 个菜名，其他菜名不挂、不硬凑。
+// FoodStore.swift —— 美食分区状态。
+// 原 HowToCook / 招牌菜功能已全部移除；现在是暮光工具箱菜谱功能的原生 SwiftUI 移植：
+// - 榜单：收藏 / 收藏榜 / 日榜 / 周榜 / 月榜，数字 rankType 1...4（API 不再认英文 day/week/month）。
+// - 搜索：关键词分页搜索。
+// - 详情：newstext HTML -> 食材 / 步骤 / 小贴士 / 步骤图。
+// - 收藏：UserDefaults 持久化。
+// - 缓存：榜单首页 + 详情 JSON + 图片本地缓存，断网优先显示缓存。
 import Foundation
 
-// MARK: - HowToCook 模型
+// MARK: - Models
 
-/// HowToCook 菜谱索引条目：菜名 + 分类 + README 链接里的相对路径。
-/// id 用路径（唯一）；Codable 只编解码三个存储字段。
-struct HowToCookRecipe: Identifiable, Codable, Hashable {
-    let name: String
-    let category: String
-    let path: String
-    var id: String { path }
+struct CookbookItem: Identifiable, Codable, Hashable {
+    let id: String
+    let title: String
+    let desc: String
+    let cover: String
+    let views: String
+    let classid: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, cover, views, classid, smalltext
+        case desc = "ftitle"
+    }
+
+    init(id: String, title: String, desc: String, cover: String, views: String, classid: String = "") {
+        self.id = id
+        self.title = title
+        self.desc = desc
+        self.cover = cover
+        self.views = views
+        self.classid = classid
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        let ftitle = try c.decodeIfPresent(String.self, forKey: .desc) ?? ""
+        cover = try c.decodeIfPresent(String.self, forKey: .cover) ?? ""
+        views = try c.decodeIfPresent(String.self, forKey: .views) ?? "0"
+        classid = try c.decodeIfPresent(String.self, forKey: .classid) ?? ""
+        // smalltext 是旧字段，ftitle 为空时用它兜底。
+        let alt = try c.decodeIfPresent(String.self, forKey: .smalltext) ?? ""
+        desc = ftitle.isEmpty ? alt : ftitle
+    }
 }
 
-/// 单菜解析结果：难度（★ 个数，0 = 没解析到）、卡路里原文、原料、编号步骤。
-/// Codable：内置 howtocook-details.json 直接解码成它。
-struct HowToCookDetail: Codable {
-    let difficulty: Int
-    let calories: String
+struct CookbookStep: Identifiable, Codable, Hashable {
+    let id: String
+    let text: String
+    let images: [String]
+    init(id: String = UUID().uuidString, text: String, images: [String] = []) {
+        self.id = id
+        self.text = text
+        self.images = images
+    }
+}
+
+struct CookbookDetail: Codable, Hashable {
+    let id: String
+    let title: String
+    let cover: String
+    let desc: String
     let ingredients: [String]
-    let steps: [String]
+    let steps: [CookbookStep]
+    let tips: [String]
+
+    var isEmpty: Bool { ingredients.isEmpty && steps.isEmpty && tips.isEmpty }
 }
 
-// MARK: - 美食状态
+// MARK: - API response
+
+private struct CookbookListResponse: Decodable {
+    let success: Int
+    let data: [CookbookItem]?
+}
+
+private struct CookbookDetailResponse: Decodable {
+    let success: Int
+    let data: DetailRaw?
+}
+
+private struct DetailRaw: Decodable {
+    let id: String?
+    let title: String?
+    let ftitle: String?
+    let smalltext: String?
+    let titlepic: String?
+    let newstext: String?
+}
+
+// MARK: - Store
 
 final class FoodStore: ObservableObject {
     private let defaults = UserDefaults.standard
+    private let session = URLSession.shared
 
-    /// 顶栏页签：0 推荐 / 1 学做菜。
+    private static let base = "https://www.cookbooksoft.com/e/extend/api/index.php"
+    private static let common = "&versition=3.3.2&appid=com.jingrui.cookbook&key=28e263a957c4c&versionCode=30320"
+
+    /// 暮光原版 4 个榜单 tab + 本地收藏 tab。
+    /// rankType 实测 API 只认数字 1/2/3/4，传入 day/week/month 返回 data:false。
+    static let rankTabs: [(label: String, rankType: String)] = [
+        ("收藏", "fav"),
+        ("收藏榜", "1"),
+        ("日榜", "2"),
+        ("周榜", "3"),
+        ("月榜", "4"),
+    ]
+
     @Published var selectedTab = 0
+    @Published var rankItems: [CookbookItem] = []
+    @Published var rankLoading = false
+    @Published var rankLoadingMore = false
+    @Published var rankError: String?
+    @Published var rankPage = 1
+    @Published var rankHasMore = true
+    @Published var rankCacheNote: String?
 
-    /// 推荐页：城市（默认广州，存 food_city）/ 分类（默认推荐）。
-    @Published var selectedCity = "广州"
-    @Published var selectedCategory = "推荐"
+    @Published var searchText = ""
+    @Published var searchItems: [CookbookItem] = []
+    @Published var searchLoading = false
+    @Published var searchLoadingMore = false
+    @Published var searchError: String?
+    @Published var searchPage = 1
+    @Published var searchHasMore = true
+    @Published var hasSearched = false
 
-    /// 学做菜页：HowToCook 分类筛选（默认全部）/ 菜名搜索。
-    @Published var recipeCategory = "全部"
-    @Published var recipeQuery = ""
+    @Published var favoriteIds: [String] = []
+    @Published var favoriteItems: [CookbookItem] = []
 
-    /// HowToCook 索引（README 解析出来的全部菜谱）。
-    @Published var recipes: [HowToCookRecipe] = []
-    @Published var indexLoading = false
-    @Published var indexError: String?
-    @Published var indexCacheNote: String?
-
-    /// 菜谱详情页（sheet）：当前打开的菜谱 + 解析结果 + 加载态。
-    @Published var selectedRecipe: HowToCookRecipe?
-    @Published var selectedDetail: HowToCookDetail?
+    @Published var selectedDetailItem: CookbookItem?
+    @Published var selectedDetail: CookbookDetail?
     @Published var detailLoading = false
-
-    /// HowToCook 10 个分类（README 路径第二段就是分类名，只认这 10 个）。
-    static let recipeCategories = ["荤菜", "素菜", "主食", "汤与粥", "早餐", "水产", "甜品", "饮品", "半成品加工", "酱料"]
-
-    /// README 路径第二段是英文目录名，映射到中文分类。
-    /// 原代码直接按中文过滤，英文目录名一个都对不上，解析结果恒为空——这是
-    /// “学做菜打不开”的第二个根因（第一个是手机网络拉不到 jsDelivr/raw）。
-    static let englishCategoryMap: [String: String] = [
-        "meat_dish": "荤菜", "vegetable_dish": "素菜", "staple": "主食",
-        "soup": "汤与粥", "breakfast": "早餐", "aquatic": "水产",
-        "dessert": "甜品", "drink": "饮品", "semi-finished": "半成品加工",
-        "condiment": "酱料",
-    ]
-
-    /// “学做法”联动只挂确认有的 29 个菜名（HowToCook 索引里确实有）。
-    static let learnableDishes: Set<String> = [
-        "麻婆豆腐", "回锅肉", "宫保鸡丁", "鱼香肉丝", "水煮鱼", "地三鲜",
-        "糖醋排骨", "可乐鸡翅", "西红柿炒鸡蛋", "紫菜蛋花汤", "西红柿鸡蛋汤",
-        "蛋炒饭", "葱油拌面", "热干面", "炸酱面", "凉皮", "冰粉",
-        "干锅花菜", "手撕包菜", "酸辣土豆丝", "凉拌木耳", "皮蛋豆腐",
-        "玉米排骨汤", "皮蛋瘦肉粥", "小米粥", "杨枝甘露", "龟苓膏",
-        "螺蛳粉", "炒河粉",
-    ]
-
-    private static let indexJsDelivrURL = "https://cdn.jsdelivr.net/gh/Anduin2017/HowToCook@master/README.md"
-    private static let indexRawURL = "https://raw.githubusercontent.com/Anduin2017/HowToCook/master/README.md"
+    @Published var detailError: String?
 
     private var ready = false
-    private var indexLoadingNow = false
-    /// “学做法”点的菜名：索引还没拉到时先记下，索引到后再打开。
-    private var pendingLearnName: String?
-    /// 单菜详情内存缓存（path → 解析结果），同一菜谱不重复拉。
-    private var detailCache: [String: HowToCookDetail] = [:]
+    private var detailCache: [String: CookbookDetail] = [:]
 
     init() {
-        if let saved = defaults.string(forKey: "food_city"),
-           FoodData.cities.contains(saved) {
-            selectedCity = saved
-        }
-        if let cached = readIndexCache() {
-            recipes = cached.recipes
-            indexCacheNote = cacheNoteText(savedAt: cached.savedAt)
-        }
-        if recipes.isEmpty {
-            // 内置索引兜底：离线也能看，不再报“打不开”。
-            recipes = HowToCookBundled.recipes
-        }
+        favoriteIds = defaults.stringArray(forKey: "cookbook.favoriteIds") ?? []
+        loadFavorites()
+        loadRankCache()
     }
 
-    // MARK: 推荐页
+    // MARK: Entry
 
-    /// 当前城市 + 分类下的招牌菜（推荐 = 该城全部 55 道）。
-    var dishes: [FoodDish] {
-        FoodData.dishes(for: selectedCity, category: selectedCategory)
-    }
-
-    func selectCity(_ city: String) {
-        guard city != selectedCity else { return }
-        selectedCity = city
-        defaults.set(city, forKey: "food_city")
-    }
-
-    func selectCategory(_ category: String) {
-        guard category != selectedCategory else { return }
-        selectedCategory = category
+    func ensureReady() {
+        if ready { return }
+        ready = true
+        refresh()
     }
 
     func selectTab(_ tab: Int) {
         guard tab != selectedTab else { return }
         selectedTab = tab
-    }
-
-    // MARK: 学做菜页
-
-    /// 分类筛选 + 菜名搜索后的菜谱列表（搜索框输入即时过滤，374 条全量过滤不卡）。
-    var filteredRecipes: [HowToCookRecipe] {
-        var list = recipes
-        if recipeCategory != "全部" {
-            list = list.filter { $0.category == recipeCategory }
-        }
-        let q = recipeQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !q.isEmpty {
-            list = list.filter { $0.name.contains(q) }
-        }
-        return list
-    }
-
-    func selectRecipeCategory(_ category: String) {
-        guard category != recipeCategory else { return }
-        recipeCategory = category
-    }
-
-    /// 这道招牌菜能不能挂“学做法”（只认 29 个确认有的菜名）。
-    func canLearn(_ dishName: String) -> Bool {
-        Self.learnableDishes.contains(dishName)
-    }
-
-    /// 推荐页“学做法”：切到学做菜页、搜索框预填菜名，索引里找到就直接打开菜谱；
-    /// 索引还没拉到就先记下，等索引到了再打开。
-    func learnRecipe(_ dishName: String) {
-        selectedTab = 1
-        recipeCategory = "全部"
-        recipeQuery = dishName
-        if let recipe = recipes.first(where: { $0.name == dishName }) {
-            openRecipe(recipe)
-            return
-        }
-        pendingLearnName = dishName
-        // 索引还没拉到（或之前拉失败了）：强制重拉，到了就开菜谱；
-        // 索引已在加载中时 loadIndex 会直接返回，飞行的那次回调仍会处理 pendingLearnName。
-        if recipes.isEmpty {
+        rankError = nil
+        let type = Self.rankTabs[tab].rankType
+        if type == "fav" {
+            loadFavorites()
+            rankItems = favoriteItems
+            rankCacheNote = nil
+        } else {
+            loadRankCache()
             refresh()
         }
     }
 
-    /// 打开菜谱详情（sheet）：内存有缓存直接用，没有就拉单菜 md（jsDelivr 主、raw 兜底）。
-    func openRecipe(_ recipe: HowToCookRecipe) {
-        selectedRecipe = recipe
-        if let cached = detailCache[recipe.path] {
+    func refresh() {
+        if selectedTab == 0 {
+            loadFavorites()
+            rankItems = favoriteItems
+            return
+        }
+        loadRank(page: 1, append: false)
+    }
+
+    func loadMoreRank() {
+        guard selectedTab > 0, rankHasMore, !rankLoadingMore else { return }
+        loadRank(page: rankPage + 1, append: true)
+    }
+
+    // MARK: Rank
+
+    private func rankURL(page: Int) -> URL? {
+        let type = Self.rankTabs[selectedTab].rankType
+        return URL(string: "\(Self.base)?m=cookbook&c=rank&rankType=\(type)&page=\(page)\(Self.common)")
+    }
+
+    private func loadRank(page: Int, append: Bool) {
+        guard let url = rankURL(page: page) else { return }
+        if append { rankLoadingMore = true } else { rankLoading = true; rankError = nil }
+        fetchDecoded(CookbookListResponse.self, url: url) { [weak self] result in
+            guard let self = self else { return }
+            DispatchQueue.main.async {
+                if append { self.rankLoadingMore = false } else { self.rankLoading = false }
+                switch result {
+                case .success(let resp):
+                    guard resp.success == 0, let items = resp.data else {
+                        self.rankError = "榜单暂时不可用，点一下重试"
+                        return
+                    }
+                    if append {
+                        var seen = Set(self.rankItems.map(\.id))
+                        self.rankItems.append(contentsOf: items.filter { seen.insert($0.id).inserted })
+                    } else {
+                        self.rankItems = items
+                    }
+                    self.rankPage = page
+                    self.rankHasMore = !items.isEmpty
+                    self.rankError = nil
+                    self.rankCacheNote = nil
+                    if page == 1 { self.saveRankCache(items) }
+                case .failure:
+                    self.rankError = self.rankItems.isEmpty ? "菜谱加载失败，点一下重试" : nil
+                    self.rankCacheNote = "刷新失败，显示缓存"
+                }
+            }
+        }
+    }
+
+    // MARK: Search
+
+    func submitSearch() {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return }
+        hasSearched = true
+        searchPage = 1
+        searchItems = []
+        searchHasMore = true
+        searchError = nil
+        searchLoading = true
+        loadSearch(query: q, page: 1, append: false)
+    }
+
+    func loadMoreSearch() {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, searchHasMore, !searchLoadingMore else { return }
+        loadSearch(query: q, page: searchPage + 1, append: true)
+    }
+
+    private func loadSearch(query: String, page: Int, append: Bool) {
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? query
+        guard let url = URL(string: "\(Self.base)?m=cookbook&c=search&keyword=\(encoded)&page=\(page)\(Self.common)") else { return }
+        if append { searchLoadingMore = true } else { searchLoading = true; searchError = nil }
+        fetchDecoded(CookbookListResponse.self, url: url) { [weak self] result in
+            guard let self = self else { return }
+            DispatchQueue.main.async {
+                if append { self.searchLoadingMore = false } else { self.searchLoading = false }
+                switch result {
+                case .success(let resp):
+                    guard resp.success == 0, let items = resp.data else {
+                        self.searchError = "搜索失败，换个关键词试试"
+                        return
+                    }
+                    if append {
+                        var seen = Set(self.searchItems.map(\.id))
+                        self.searchItems.append(contentsOf: items.filter { seen.insert($0.id).inserted })
+                    } else {
+                        self.searchItems = items
+                    }
+                    self.searchPage = page
+                    self.searchHasMore = !items.isEmpty
+                    self.searchError = nil
+                case .failure:
+                    self.searchError = "网络异常，点一下重试"
+                }
+            }
+        }
+    }
+
+    // MARK: Detail
+
+    func openDetail(_ item: CookbookItem) {
+        selectedDetailItem = item
+        detailError = nil
+        if let cached = detailCache[item.id] {
             selectedDetail = cached
             detailLoading = false
             return
         }
-        // 内置详情优先：命中直接显示，离线也能打开菜谱。
-        if let bundled = loadBundledDetails()[recipe.path] {
-            detailCache[recipe.path] = bundled
-            selectedDetail = bundled
+        if let cached = loadDetailCache(id: item.id) {
+            detailCache[item.id] = cached
+            selectedDetail = cached
             detailLoading = false
             return
         }
         selectedDetail = nil
         detailLoading = true
-        let encodedPath = recipe.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? recipe.path
-        let primary = "https://cdn.jsdelivr.net/gh/Anduin2017/HowToCook@master/\(encodedPath)"
-        let fallback = "https://raw.githubusercontent.com/Anduin2017/HowToCook/master/\(encodedPath)"
-        fetchText(urlString: primary) { [weak self] text in
-            guard let self = self else { return }
-            if let text = text {
-                self.finishDetail(recipe: recipe, text: text)
-                return
-            }
-            self.fetchText(urlString: fallback) { text2 in
-                if let text2 = text2 {
-                    self.finishDetail(recipe: recipe, text: text2)
-                } else {
-                    self.detailLoading = false
-                }
-            }
-        }
-    }
-
-    private func finishDetail(recipe: HowToCookRecipe, text: String) {
-        let detail = Self.parseDetail(markdown: text)
-        detailCache[recipe.path] = detail
-        detailLoading = false
-        // 详情回来时用户可能已经关了 sheet，只在还是当前菜时才写进展示位。
-        if recipe.path == selectedRecipe?.path {
-            selectedDetail = detail
-        }
-    }
-
-    // MARK: 入口
-
-    /// 进美食分区时调一次（FoodView.onAppear 调）：先显示缓存索引，后台刷新。
-    func ensureReady() {
-        if ready { return }
-        ready = true
-        loadIndex()
-    }
-
-    /// 刷新（右上角刷新按钮 / 失败重试）：强制重拉 HowToCook 索引。
-    func refresh() {
-        loadIndex(force: true)
-    }
-
-    private func loadIndex(force: Bool = false) {
-        if indexLoadingNow { return }
-        if !force, !recipes.isEmpty { return }
-        indexLoadingNow = true
-        indexLoading = recipes.isEmpty
-        indexError = nil
-        fetchText(urlString: Self.indexJsDelivrURL) { [weak self] text in
-            guard let self = self else { return }
-            if let text = text {
-                self.finishIndex(text: text)
-                return
-            }
-            self.fetchText(urlString: Self.indexRawURL) { text2 in
-                if let text2 = text2 {
-                    self.finishIndex(text: text2)
-                } else {
-                    self.indexLoadingNow = false
-                    self.indexLoading = false
-                    if self.recipes.isEmpty {
-                        self.indexError = "菜谱加载失败：HowToCook 打不开，点一下重试"
-                    } else {
-                        // 内置索引已在，刷新失败只提示，不报错。
-                        self.indexCacheNote = "刷新失败，显示内置数据"
-                    }
-                }
-            }
-        }
-    }
-
-    private func finishIndex(text: String) {
-        let parsed = Self.parseIndex(markdown: text)
-        indexLoadingNow = false
-        indexLoading = false
-        if parsed.isEmpty {
-            if recipes.isEmpty {
-                indexError = "菜谱加载失败：索引解析不到菜，点一下重试"
-            } else {
-                indexCacheNote = "刷新失败，显示缓存"
-            }
+        guard let url = URL(string: "\(Self.base)?m=cookbook&c=detail&id=\(item.id)\(Self.common)") else {
+            detailLoading = false
+            detailError = "菜谱地址异常"
             return
         }
-        recipes = parsed
-        indexError = nil
-        indexCacheNote = nil
-        saveIndexCache(recipes: parsed)
-        // “学做法”挂起的菜名：索引到了就打开。
-        if let name = pendingLearnName {
-            pendingLearnName = nil
-            if let recipe = parsed.first(where: { $0.name == name }) {
-                openRecipe(recipe)
+        fetchDecoded(CookbookDetailResponse.self, url: url) { [weak self] result in
+            guard let self = self else { return }
+            DispatchQueue.main.async {
+                self.detailLoading = false
+                switch result {
+                case .success(let resp):
+                    guard resp.success == 0, let raw = resp.data else {
+                        self.detailError = "这道菜暂时打不开"
+                        return
+                    }
+                    let detail = CookbookParser.parseDetail(raw: raw)
+                    self.detailCache[item.id] = detail
+                    self.selectedDetail = detail
+                    self.saveDetailCache(detail)
+                case .failure:
+                    self.detailError = "网络异常，点一下重试"
+                }
             }
         }
     }
 
-    // MARK: 内置详情（howtocook-details.json，按 path 索引，懒加载一次）
-
-    private var bundledDetails: [String: HowToCookDetail]?
-    private var bundledDetailsLoaded = false
-
-    private func loadBundledDetails() -> [String: HowToCookDetail] {
-        if bundledDetailsLoaded { return bundledDetails ?? [:] }
-        bundledDetailsLoaded = true
-        guard let url = Bundle.main.url(forResource: "howtocook-details", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode([String: HowToCookDetail].self, from: data) else {
-            bundledDetails = [:]
-            return [:]
-        }
-        bundledDetails = decoded
-        return decoded
+    func closeDetail() {
+        selectedDetailItem = nil
+        selectedDetail = nil
+        detailError = nil
     }
 
-    // MARK: 通用请求
+    // MARK: Favorite
 
-    /// 15 秒超时 + iPhone UA；回调统一回主线程。失败（无数据 / 非 200 / 解码失败）回 nil。
-    private func fetchText(urlString: String, completion: @escaping (String?) -> Void) {
-        guard let url = URL(string: urlString) else { completion(nil); return }
+    func isFavorite(_ id: String) -> Bool { favoriteIds.contains(id) }
+
+    func toggleFavorite(_ item: CookbookItem) {
+        if let i = favoriteIds.firstIndex(of: item.id) {
+            favoriteIds.remove(at: i)
+        } else {
+            favoriteIds.insert(item.id, at: 0)
+            var items = favoriteItems
+            if !items.contains(where: { $0.id == item.id }) {
+                items.insert(item, at: 0)
+            }
+            favoriteItems = items
+            saveFavorites()
+        }
+        defaults.set(favoriteIds, forKey: "cookbook.favoriteIds")
+        if selectedTab == 0 { rankItems = favoriteItems }
+    }
+
+    private func loadFavorites() {
+        favoriteIds = defaults.stringArray(forKey: "cookbook.favoriteIds") ?? []
+        var items: [CookbookItem] = []
+        for id in favoriteIds {
+            if let d = loadDetailCache(id: id) {
+                items.append(CookbookItem(id: id, title: d.title, desc: d.desc, cover: d.cover, views: ""))
+            }
+        }
+        favoriteItems = items
+    }
+
+    private func saveFavorites() {
+        var all = favoriteItems
+        for id in favoriteIds where !all.contains(where: { $0.id == id }) {
+            all.append(CookbookItem(id: id, title: "已收藏菜谱 \(id)", desc: "", cover: "", views: ""))
+        }
+        favoriteItems = all
+    }
+
+    // MARK: Cache
+
+    private func cacheDir() -> URL? {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        return base?.appendingPathComponent("cookbook", isDirectory: true)
+    }
+
+    private func ensureCacheDir() -> URL? {
+        guard let dir = cacheDir() else { return nil }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func rankCacheKey() -> String { "cookbook.rank.\(Self.rankTabs[selectedTab].rankType).page1" }
+
+    private func loadRankCache() {
+        guard let data = defaults.data(forKey: rankCacheKey()),
+              let items = try? JSONDecoder().decode([CookbookItem].self, from: data),
+              !items.isEmpty else { return }
+        rankItems = items
+        rankCacheNote = "已缓存 · 进入后自动刷新"
+    }
+
+    private func saveRankCache(_ items: [CookbookItem]) {
+        if let data = try? JSONEncoder().encode(items) {
+            defaults.set(data, forKey: rankCacheKey())
+        }
+    }
+
+    private func detailCacheURL(id: String) -> URL? {
+        let safe = id.isEmpty ? "unknown" : id
+        return ensureCacheDir()?.appendingPathComponent("detail-\(safe).json")
+    }
+
+    private func saveDetailCache(_ detail: CookbookDetail) {
+        guard let url = detailCacheURL(id: detail.id),
+              let data = try? JSONEncoder().encode(detail) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private func loadDetailCache(id: String) -> CookbookDetail? {
+        guard let url = detailCacheURL(id: id),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(CookbookDetail.self, from: data)
+    }
+
+    // MARK: Networking
+
+    private func fetchDecoded<T: Decodable>(_ type: T.Type, url: URL, completion: @escaping (Result<T, Error>) -> Void) {
         var req = URLRequest(url: url, timeoutInterval: 15)
         req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
-        URLSession.shared.dataTask(with: req) { data, response, _ in
-            let code = (response as? HTTPURLResponse)?.statusCode
-            var text: String?
-            if let data = data, code == 200 {
-                text = String(data: data, encoding: .utf8)
+        session.dataTask(with: req) { data, response, error in
+            if let error = error { completion(.failure(error)); return }
+            guard let data = data,
+                  (response as? HTTPURLResponse)?.statusCode == 200 else {
+                completion(.failure(NSError(domain: "cookbook.http", code: -1)))
+                return
             }
-            DispatchQueue.main.async { completion(text) }
+            do {
+                let value = try JSONDecoder().decode(T.self, from: data)
+                completion(.success(value))
+            } catch {
+                completion(.failure(error))
+            }
         }.resume()
     }
 
-    // MARK: 索引缓存（UserDefaults，food_howtocook_index，带时间戳）
-
-    private struct RecipeIndexCache: Codable {
-        let savedAt: Double
-        let recipes: [HowToCookRecipe]
-    }
-
-    private func readIndexCache() -> RecipeIndexCache? {
-        guard let d = defaults.data(forKey: "food_howtocook_index"),
-              let c = try? JSONDecoder().decode(RecipeIndexCache.self, from: d) else { return nil }
-        return c
-    }
-
-    private func saveIndexCache(recipes: [HowToCookRecipe]) {
-        let c = RecipeIndexCache(savedAt: Date().timeIntervalSince1970, recipes: recipes)
-        if let d = try? JSONEncoder().encode(c) {
-            defaults.set(d, forKey: "food_howtocook_index")
+    static func imageURL(_ string: String) -> URL? {
+        var s = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("http://") {
+            s = "https://" + String(s.dropFirst("http://".count))
         }
+        guard let encoded = s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: encoded) else { return nil }
+        return url
     }
+}
 
-    private func cacheNoteText(savedAt: Double) -> String {
-        let f = DateFormatter()
-        f.dateFormat = "MM-dd HH:mm"
-        return "已缓存 · 上次更新 \(f.string(from: Date(timeIntervalSince1970: savedAt)))"
-    }
+// MARK: - HTML parser
 
-    // MARK: README 索引解析
-
-    /// 从 README 里抓所有 `[菜名](dishes/<分类>/....md)` 链接：
-    /// 分类取路径第二段，只认 10 个已知分类；同路径去重。
-    /// 两种形态都认：dishes/<分类>/<菜名>.md 和
-    /// dishes/<分类>/<菜名>/<菜名>.md（文件夹形态）。
-    static func parseIndex(markdown: String) -> [HowToCookRecipe] {
-        let pattern = "\\[([^\\]]+)\\]\\((dishes/[^)\\s]+\\.md)\\)"
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
-        let range = NSRange(markdown.startIndex..., in: markdown)
-        var out: [HowToCookRecipe] = []
-        var seen = Set<String>()
-        for m in regex.matches(in: markdown, range: range) {
-            guard m.numberOfRanges == 3,
-                  let nameRange = Range(m.range(at: 1), in: markdown),
-                  let pathRange = Range(m.range(at: 2), in: markdown) else { continue }
-            let name = String(markdown[nameRange]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let path = String(markdown[pathRange]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let parts = path.split(separator: "/")
-            guard parts.count >= 3 else { continue }
-            let dirName = String(parts[1])
-            guard let category = Self.englishCategoryMap[dirName] else { continue }
-            guard !name.isEmpty, seen.insert(path).inserted else { continue }
-            out.append(HowToCookRecipe(name: name, category: category, path: path))
-        }
-        return out
-    }
-
-    // MARK: 单菜解析
-
-    /// 解析单菜 md：全文件扫难度和卡路里；原料取“## 必备原料和工具”下的
-    /// -/* bullet；步骤取“## 操作”下的非空行（编号前缀去掉）。
-    static func parseDetail(markdown: String) -> HowToCookDetail {
-        let lines = markdown.components(separatedBy: .newlines)
-        var difficulty = 0
-        var calories = ""
+enum CookbookParser {
+    static func parseDetail(raw: DetailRaw) -> CookbookDetail {
+        let html = raw.newstext ?? ""
+        let text = html.replacingOccurrences(of: "\\\"", with: "\"")
+        let blocks = extractBlocks(from: text)
         var ingredients: [String] = []
-        var steps: [String] = []
-        var section = ""
-        for rawLine in lines {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            if line.hasPrefix("## ") {
-                section = line
-                continue
-            }
-            if difficulty == 0, line.contains("预估烹饪难度") {
-                difficulty = line.filter { $0 == "★" }.count
-            }
-            if calories.isEmpty, line.contains("预估卡路里") {
-                calories = valueAfterColon(line)
-            }
-            if section.hasPrefix("## 必备原料和工具") {
-                if line.hasPrefix("- ") || line.hasPrefix("* ") {
-                    let item = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
-                    if !item.isEmpty { ingredients.append(item) }
+        var steps: [CookbookStep] = []
+        var tips: [String] = []
+
+        for block in blocks {
+            let line = clean(block.text)
+            guard !line.isEmpty else { continue }
+            let imgSources = block.images.compactMap { FoodStore.imageURL($0)?.absoluteString }
+
+            if match(line, patterns: ["^食材[:：]?", "^主料[:：]?", "^用料[:：]?", "^原料[:：]?", "^配料[:：]?", "^食材准备[:：]?", "^准备食材[:：]?"]) {
+                let value = valueAfterLabel(line)
+                if !value.isEmpty, imgSources.isEmpty { ingredients.append(value) }
+            } else if match(line, patterns: ["^小贴士[:：]?", "^温馨提示[:：]?", "^烹饪技巧[:：]?", "^烹饪小贴士[:：]?", "^小诀窍[:：]?"]) {
+                let value = valueAfterLabel(line)
+                if !value.isEmpty { tips.append(value) }
+            } else if isStepHeader(line) || !imgSources.isEmpty || !steps.isEmpty {
+                if isStepHeader(line) {
+                    let value = valueAfterLabel(line)
+                    if !value.isEmpty {
+                        steps.append(CookbookStep(text: value, images: imgSources))
+                    } else if !imgSources.isEmpty {
+                        steps.append(CookbookStep(text: "", images: imgSources))
+                    }
+                } else {
+                    var last = steps.removeLast()
+                    if !line.isEmpty {
+                        last = CookbookStep(id: last.id, text: last.text.isEmpty ? line : last.text + " " + line, images: last.images)
+                    }
+                    if !imgSources.isEmpty {
+                        last = CookbookStep(id: last.id, text: last.text, images: last.images + imgSources)
+                    }
+                    steps.append(last)
                 }
-            } else if section.hasPrefix("## 操作") {
-                if line.isEmpty || line.hasPrefix("!") || line.hasPrefix("[") { continue }
-                let step = stripStepNumber(line)
-                if !step.isEmpty { steps.append(step) }
+            } else if ingredients.isEmpty {
+                ingredients.append(line)
+            } else if !steps.isEmpty {
+                var last = steps.removeLast()
+                last = CookbookStep(id: last.id, text: last.text + " " + line, images: last.images)
+                steps.append(last)
             }
         }
-        return HowToCookDetail(difficulty: difficulty, calories: calories, ingredients: ingredients, steps: steps)
-    }
 
-    /// 取“：”或“:”后面的值（如“预估卡路里：610 大卡”→“610 大卡”）。
-    private static func valueAfterColon(_ line: String) -> String {
-        if let idx = line.firstIndex(of: "：") {
-            return String(line[line.index(after: idx)...]).trimmingCharacters(in: .whitespaces)
-        }
-        if let idx = line.firstIndex(of: ":") {
-            return String(line[line.index(after: idx)...]).trimmingCharacters(in: .whitespaces)
-        }
-        return ""
-    }
-
-    /// 去掉步骤行开头的编号（如“1. ”“2、”），没编号的原样返回。
-    private static func stripStepNumber(_ line: String) -> String {
-        var idx = line.startIndex
-        while idx < line.endIndex, line[idx].isNumber {
-            idx = line.index(after: idx)
-        }
-        if idx > line.startIndex {
-            while idx < line.endIndex, line[idx] == "." || line[idx] == "、" || line[idx] == " " {
-                idx = line.index(after: idx)
+        // 兜底：完全没解析出来时，用 smalltext 里的“步骤1...”粗切。
+        if ingredients.isEmpty && steps.isEmpty,
+           let small = raw.smalltext, !small.isEmpty {
+            let pieces = small.components(separatedBy: .decimalDigits)
+            steps = pieces.map { clean($0) }.filter { $0.count > 3 }.enumerated().map {
+                CookbookStep(id: "fallback-\($0.offset)", text: $0.element)
             }
-            return String(line[idx...]).trimmingCharacters(in: .whitespaces)
         }
+
+        return CookbookDetail(
+            id: raw.id ?? "",
+            title: raw.title ?? "",
+            cover: raw.titlepic ?? "",
+            desc: (raw.ftitle?.isEmpty == false ? raw.ftitle : raw.smalltext) ?? "",
+            ingredients: dedupe(ingredients),
+            steps: steps,
+            tips: dedupe(tips)
+        )
+    }
+
+    private struct Block { let text: String; let images: [String] }
+
+    private static func extractBlocks(from html: String) -> [Block] {
+        var blocks: [Block] = []
+        let pattern = "<(?:div|p|li)[^>]*>(.*?)</(?:div|p|li)>"
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]) else { return [] }
+        let range = NSRange(html.startIndex..., in: html)
+        for m in regex.matches(in: html, range: range) {
+            guard let innerRange = Range(m.range(at: 1), in: html) else { continue }
+            let inner = String(html[innerRange])
+            let plain = stripTags(inner)
+            var images: [String] = []
+            if let imgRegex = try? NSRegularExpression(pattern: "<img[^>]*src\\s*=\\s*[\"']?([^\"'>\\s]+)", options: .caseInsensitive) {
+                let ir = NSRange(inner.startIndex..., in: inner)
+                for im in imgRegex.matches(in: inner, range: ir) {
+                    if let r = Range(im.range(at: 1), in: inner) {
+                        images.append(String(inner[r]))
+                    }
+                }
+            }
+            blocks.append(Block(text: plain, images: images))
+        }
+        if blocks.isEmpty {
+            blocks = html.components(separatedBy: .newlines).map { Block(text: $0, images: []) }
+        }
+        return blocks
+    }
+
+    private static func stripTags(_ s: String) -> String {
+        var out = s
+        if let regex = try? NSRegularExpression(pattern: "<[^>]+>", options: []) {
+            let r = NSRange(out.startIndex..., in: out)
+            out = regex.stringByReplacingMatches(in: out, range: r, withTemplate: "")
+        }
+        return clean(out)
+    }
+
+    private static func clean(_ s: String) -> String {
+        var out = s
+        out = out.replacingOccurrences(of: "&nbsp;", with: " ")
+        out = out.replacingOccurrences(of: "&amp;", with: "&")
+        out = out.replacingOccurrences(of: "&lt;", with: "<")
+        out = out.replacingOccurrences(of: "&gt;", with: ">")
+        out = out.replacingOccurrences(of: "&quot;", with: "\"")
+        out = out.replacingOccurrences(of: "\u{00A0}", with: " ")
+        out = out.replacingOccurrences(of: "\\/", with: "/")
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func match(_ line: String, patterns: [String]) -> Bool {
+        patterns.contains { p in
+            (try? NSRegularExpression(pattern: p, options: .caseInsensitive).firstMatch(in: line, range: NSRange(line.startIndex..., in: line))) != nil
+        }
+    }
+
+    private static func isStepHeader(_ line: String) -> Bool {
+        let p = "^(?:步骤|做法|第)\\s*\\d+\\s*步?\\s*[：:、.]?\\s*(.*)$"
+        return match(line, patterns: [p])
+    }
+
+    private static func valueAfterLabel(_ line: String) -> String {
+        if let i = line.firstIndex(of: "：") { return String(line[line.index(after: i)...]).trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let i = line.firstIndex(of: ":") { return String(line[line.index(after: i)...]).trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let i = line.firstIndex(of: "、") { return String(line[line.index(after: i)...]).trimmingCharacters(in: .whitespacesAndNewlines) }
         return line
+    }
+
+    private static func dedupe(_ items: [String]) -> [String] {
+        var seen = Set<String>()
+        return items.filter { seen.insert($0).inserted }
     }
 }
