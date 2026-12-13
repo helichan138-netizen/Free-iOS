@@ -43,6 +43,16 @@ struct CookbookItem: Identifiable, Codable, Hashable {
         let alt = try c.decodeIfPresent(String.self, forKey: .smalltext) ?? ""
         desc = ftitle.isEmpty ? alt : ftitle
     }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(title, forKey: .title)
+        try c.encode(desc, forKey: .desc)
+        try c.encode(cover, forKey: .cover)
+        try c.encode(views, forKey: .views)
+        try c.encode(classid, forKey: .classid)
+    }
 }
 
 struct CookbookStep: Identifiable, Codable, Hashable {
@@ -80,7 +90,7 @@ private struct CookbookDetailResponse: Decodable {
     let data: DetailRaw?
 }
 
-private struct DetailRaw: Decodable {
+struct DetailRaw: Decodable {
     let id: String?
     let title: String?
     let ftitle: String?
