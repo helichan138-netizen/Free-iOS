@@ -171,9 +171,12 @@ struct FoodView: View {
                         .lineLimit(2)
                     HStack(spacing: 8) {
                         if !item.views.isEmpty {
-                            Label(item.views, systemImage: "eye")
-                                .font(.system(size: 11))
-                                .foregroundColor(SUBTITLE)
+                            HStack(spacing: 3) {
+                                Image(systemName: "eye")
+                                Text(item.views)
+                            }
+                            .font(.system(size: 11))
+                            .foregroundColor(SUBTITLE)
                         }
                         if store.isFavorite(item.id) {
                             Image(systemName: "heart.fill")

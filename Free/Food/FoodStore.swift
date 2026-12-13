@@ -326,6 +326,7 @@ final class FoodStore: ObservableObject {
     func toggleFavorite(_ item: CookbookItem) {
         if let i = favoriteIds.firstIndex(of: item.id) {
             favoriteIds.remove(at: i)
+            favoriteItems.removeAll { $0.id == item.id }
         } else {
             favoriteIds.insert(item.id, at: 0)
             var items = favoriteItems
@@ -333,9 +334,9 @@ final class FoodStore: ObservableObject {
                 items.insert(item, at: 0)
             }
             favoriteItems = items
-            saveFavorites()
         }
         defaults.set(favoriteIds, forKey: "cookbook.favoriteIds")
+        saveFavorites()
         if selectedTab == 0 { rankItems = favoriteItems }
     }
 
@@ -555,9 +556,13 @@ enum CookbookParser {
     }
 
     private static func match(_ line: String, patterns: [String]) -> Bool {
-        patterns.contains { p in
-            (try? NSRegularExpression(pattern: p, options: .caseInsensitive).firstMatch(in: line, range: NSRange(line.startIndex..., in: line))) != nil
+        for p in patterns {
+            guard let regex = try? NSRegularExpression(pattern: p, options: .caseInsensitive) else { continue }
+            if regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil {
+                return true
+            }
         }
+        return false
     }
 
     private static func isStepHeader(_ line: String) -> Bool {
