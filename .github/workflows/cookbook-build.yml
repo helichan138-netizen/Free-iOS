@@ -1,0 +1,58 @@
+# Free — cookbook build (unsigned IPA for TrollStore)
+name: Build Cookbook IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore binary assets
+        run: |
+          mkdir -p Free/Resources
+          base64 -D -i assets-b64/glacier.jpg.b64 -o Free/Resources/glacier.jpg
+          for f in AppIcon-1024 icon-40 icon-58 icon-60 icon-80 icon-87 icon-120 icon-180; do
+            base64 -D -i "assets-b64/$f.png.b64" -o "Free/Assets.xcassets/AppIcon.appiconset/$f.png"
+          done
+          base64 -D -i assets-b64/fortune-doraemon.png.b64 -o Free/Resources/fortune-doraemon.png
+          ls -lh Free/Resources/glacier.jpg Free/Assets.xcassets/AppIcon.appiconset/
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen || brew install xcodegen
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (unsigned)
+        run: |
+          xcodebuild -project Free.xcodeproj -scheme Free -sdk iphoneos -configuration Release -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" build
+
+      - name: Copy images into app bundle
+        run: |
+          APP="build/Build/Products/Release-iphoneos/Free.app"
+          cp Free/Resources/glacier.jpg "$APP/"
+          cp Free/Resources/fortune-doraemon.png "$APP/"
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Free.app Payload/
+          zip -r Free-cookbook.ipa Payload
+          ls -lh Free-cookbook.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Free-cookbook-ipa
+          path: Free-cookbook.ipa
+          retention-days: 30
